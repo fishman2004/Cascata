@@ -166,7 +166,10 @@ fn aba_resumo(ws: &mut Worksheet, e: &Exportacao, est: &Estilos) -> Result<(), X
         format!("Gerado em {}", chrono::Local::now().format("%d/%m/%Y às %H:%M")),
         &est.sub,
     )?;
-    for (c, w) in [12.0, 44.0, 16.0, 10.0, 10.0, 10.0, 12.0, 14.0].iter().enumerate() {
+    for (c, w) in [12.0, 44.0, 16.0, 14.0, 11.0, 11.0, 10.0, 11.0, 12.0, 14.0]
+        .iter()
+        .enumerate()
+    {
         ws.set_column_width(c as u16, *w)?;
     }
 
@@ -178,9 +181,11 @@ fn aba_resumo(ws: &mut Worksheet, e: &Exportacao, est: &Estilos) -> Result<(), X
         "Cód. produto",
         "Produto",
         "Categoria",
-        "Meta",
-        "Enviado",
-        "Faltou",
+        "Meta (clientes)",
+        "Atendidos",
+        "Faltaram",
+        "Un/pedido",
+        "Unidades",
         "Preço un.",
         "Valor enviado",
     ]
@@ -200,13 +205,16 @@ fn aba_resumo(ws: &mut Worksheet, e: &Exportacao, est: &Estilos) -> Result<(), X
         ws.write_number_with_format(r, 3, it.meta as f64, &est.num)?;
         ws.write_number_with_format(r, 4, env as f64, &est.num)?;
         ws.write_number_with_format(r, 5, falt as f64, &est.num)?;
-        ws.write_number_with_format(r, 6, it.preco, &est.din)?;
-        ws.write_number_with_format(r, 7, it.preco * env as f64, &est.din)?;
-        tot += it.preco * env as f64;
+        let q = it.qtd_por_pedido.max(1) as f64;
+        ws.write_number_with_format(r, 6, q, &est.num)?;
+        ws.write_number_with_format(r, 7, env as f64 * q, &est.num)?;
+        ws.write_number_with_format(r, 8, it.preco, &est.din)?;
+        ws.write_number_with_format(r, 9, it.preco * env as f64 * q, &est.din)?;
+        tot += it.preco * env as f64 * q;
         r += 1;
     }
-    ws.write_string_with_format(r, 6, "Total", &est.txt_b)?;
-    ws.write_number_with_format(r, 7, tot, &est.din_b)?;
+    ws.write_string_with_format(r, 8, "Total", &est.txt_b)?;
+    ws.write_number_with_format(r, 9, tot, &est.din_b)?;
     r += 2;
 
     // Digitadores

@@ -7,13 +7,13 @@
 **Automações e limpeza de listas.**
 Peneira os clientes, distribui as bonificações em cascata até bater cada meta, divide o trabalho entre quem vai digitar — sem nunca quebrar a carteira de um vendedor — e ainda digita tudo no WinThor sozinho.
 
-[![build](https://github.com/fishman2004/cascata/actions/workflows/release.yml/badge.svg)](https://github.com/fishman2004/cascata/actions/workflows/release.yml)
+[![build](https://github.com/fishman2004/Cascata/actions/workflows/release.yml/badge.svg)](https://github.com/fishman2004/Cascata/actions/workflows/release.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-dea584?logo=rust&logoColor=white)
 ![egui](https://img.shields.io/badge/UI-egui%200.38-2dd4bf)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-38bdf8?logo=windows&logoColor=white)
 ![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-a78bfa)
 
-[**⬇ Baixar instalador**](https://github.com/fishman2004/cascata/releases/latest) · [Página do projeto](https://fishman2004.github.io/cascata) · [English](#english)
+[**⬇ Baixar instalador**](https://github.com/fishman2004/Cascata/releases/latest) · [Página do projeto](https://fishman2004.github.io/Cascata) · [English](#english)
 
 <img src="docs/img/etapa2-cascata.png" alt="Tela de produtos e metas com o gráfico da cascata" width="900">
 
@@ -38,21 +38,21 @@ O **Cascata** faz tudo isso em segundos, a partir dos relatórios que o ERP já 
 | Etapa | O que acontece |
 |---|---|
 | **1 · Peneira** | Lê a pasta das bases e aplica as regras em ordem: `322 Total` − `322 Rb` (já atendidos) − `302` coluna O = Sim (bloqueio) − `1219` (duplicatas) − `query_pag` (qualquer plano ≠ 0; plano 0 ou vazio continua). Mostra o funil e o motivo de cada exclusão. |
-| **2 · Produtos** | Você digita o código (ou parte do nome) e o **preço vem sozinho da 364** — a última coluna com número. Informa a meta, a categoria e quantas unidades vão por pedido. |
+| **2 · Produtos** | Você digita o código (ou parte do nome) e o **preço vem sozinho da 364** — a última coluna com número. Informa a categoria, a meta (quantos **clientes** precisam receber) e as unidades por pedido — 3 por padrão. |
 | **3 · Vendedores** | Cruza com a `3315` (Tabela B). Cliente que aparece em dois vendedores fica com quem tem *Atende Reckitt? = S*. |
 | **4 · Ramos e divisão** | Escolhe os ramos que vão receber, quantas pessoas vão digitar e a prioridade (quem mais comprou, quem menos comprou ou rodízio entre vendedores). |
 | **5 · Plano final** | Uma lista por digitador, balanceada, **com os pedidos de cada vendedor sempre juntos**. Exporta para Excel — ou manda digitar direto no WinThor. |
 
 ### O modo cascata
 
-Meta de **158 Vanish** e **400 Veja**, 1 unidade por pedido:
+A meta de cada produto é de **clientes atendidos** (um pedido por cliente), e cada pedido leva **3 unidades** por padrão — dá para mudar por produto. Meta de **158 clientes com Vanish** e **400 com Veja**:
 
 ```
-pedidos   1 … 158   →  Vanish + Veja      (Vanish bateu a meta e sai)
-pedidos 159 … 400   →  Veja               (400 − 158 = 242 pedidos só de Veja)
+pedidos   1 … 158   →  Vanish ×3 + Veja ×3   (158 clientes com Vanish: meta batida, ele sai)
+pedidos 159 … 400   →  Veja ×3               (mais 242 clientes até os 400 de Veja)
 ```
 
-Cada produto entra em todos os pedidos até bater a sua meta; aí sai, e os outros seguem. O número de clientes necessários é o da maior meta — e o app avisa se a lista peneirada não tem clientes suficientes.
+Cada produto entra em todos os pedidos até atingir a sua meta de clientes; aí sai, e os outros seguem. O número de pedidos é o da maior meta — e o app avisa se a lista peneirada não tem clientes suficientes.
 
 ### A divisão entre digitadores
 
@@ -91,7 +91,7 @@ Uma pasta `Cascata AAAA-MM-DD HHhMM` com:
 
 ## Instalação
 
-1. Baixe o **`Instalar Cascata.exe`** em [Releases](https://github.com/fishman2004/cascata/releases/latest).
+1. Baixe o **`Instalar Cascata.exe`** em [Releases](https://github.com/fishman2004/Cascata/releases/latest).
 2. Instale — **não precisa de administrador** (vai para `%LOCALAPPDATA%\Programs\Cascata`).
 3. Abra pelo menu Iniciar. Para testar sem os relatórios do ERP, use o atalho **Cascata (demonstração)** ou o botão *Modo demonstração*.
 

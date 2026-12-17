@@ -188,7 +188,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
       <a href="#temas">Temas</a>
       <a href="#dentro">Por dentro</a>
     </div>
-    <a class="btn sec" href="https://github.com/fishman2004/cascata">GitHub</a>
+    <a class="btn sec" href="https://github.com/fishman2004/Cascata">GitHub</a>
   </div>
 </nav>
 
@@ -196,11 +196,11 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   <div class="grid-bg"></div>
   <div class="wrap hero">
     <div>
-      <span class="pill"><b>v1.1</b> Automações e limpeza de listas · feito em Rust</span>
+      <span class="pill"><b>v1.2</b> Automações e limpeza de listas · feito em Rust</span>
       <h1>Bonificações que caem <em>em cascata</em> até a meta bater.</h1>
       <p class="lead">O Cascata lê os relatórios do ERP, peneira quem pode receber, distribui os produtos pedido a pedido e entrega uma lista pronta para cada digitador — sem quebrar a carteira de nenhum vendedor.</p>
       <div class="cta">
-        <a class="btn pri" href="https://github.com/fishman2004/cascata/releases/latest">⬇ Baixar para Windows</a>
+        <a class="btn pri" href="https://github.com/fishman2004/Cascata/releases/latest">⬇ Baixar para Windows</a>
         <a class="btn sec" href="#simulador">Testar o modo cascata</a>
       </div>
       <div class="meta-row">
@@ -253,7 +253,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
       </div>
       <div class="stepc reveal">
         <div class="txt"><div class="num">2</div><h3>Produtos e metas</h3><p>Digite o código ou parte do nome. O preço vem sozinho da 364 — a última coluna com número.</p>
-          <ul><li>Meta, categoria e unidades por pedido</li><li>Gráfico da cascata com as fases</li><li>Alerta se faltar cliente para a meta</li></ul></div>
+          <ul><li>Meta em clientes, 3 unidades por pedido (ajustável)</li><li>Gráfico da cascata com as fases</li><li>Alerta se faltar cliente para a meta</li></ul></div>
         <div class="shot"><img src="img/etapa2-cascata.png" alt="Etapa 2 — produtos e cascata" loading="lazy"></div>
       </div>
       <div class="stepc reveal">
@@ -280,11 +280,11 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
     <div class="reveal">
       <div class="kicker">Simulador</div>
       <h2>Brinque com o modo cascata.</h2>
-      <p class="sub">Cada produto entra em todos os pedidos até bater a sua meta; aí sai, e os outros seguem. Mude as metas e veja as fases se formarem — é a mesma conta do app.</p>
+      <p class="sub">A meta é de clientes: cada produto entra em todos os pedidos até atingir a meta de clientes; aí sai, e os outros seguem. Mude as metas e veja as fases se formarem — é a mesma conta do app.</p>
     </div>
     <div class="sim reveal">
       <div class="panel">
-        <div class="hd"><span>Produto</span><span>Meta</span><span>Por ped.</span><span></span></div>
+        <div class="hd"><span>Produto</span><span>Clientes</span><span>Un/ped.</span><span></span></div>
         <div id="prods"></div>
         <button class="add" id="add">+ adicionar produto</button>
       </div>
@@ -376,8 +376,8 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
       <h2>Pronto para a próxima meta?</h2>
       <p class="sub" style="margin:0 auto">Instalador para Windows 10 e 11, ou versão portátil. Abra o atalho “Cascata (demonstração)” para testar com dados fictícios.</p>
       <div class="cta">
-        <a class="btn pri" href="https://github.com/fishman2004/cascata/releases/latest">⬇ Baixar instalador</a>
-        <a class="btn sec" href="https://github.com/fishman2004/cascata">Ver o código</a>
+        <a class="btn pri" href="https://github.com/fishman2004/Cascata/releases/latest">⬇ Baixar instalador</a>
+        <a class="btn sec" href="https://github.com/fishman2004/Cascata">Ver o código</a>
       </div>
       <small>Gratuito e de código aberto · licença MIT</small>
     </div>
@@ -398,7 +398,7 @@ const fmt=n=>n.toLocaleString('pt-BR');
 /* hero: degraus */
 (function(){
   const f=document.getElementById('falls');
-  const steps=[['Vanish + Veja + Harpic','1–120',8,10,52],['Vanish + Veja','121–158',22,26,56],['Veja','159–400',36,42,58],['metas batidas','✓',50,58,40]];
+  const steps=[['Vanish + Veja + Harpic','1–158',8,10,52],['Veja + Harpic','159–240',22,26,56],['Veja','241–400',36,42,58],['metas batidas','✓',50,58,40]];
   steps.forEach((s,i)=>{
     const d=document.createElement('div');d.className='step';
     d.style.cssText=`left:${s[2]}%;top:${s[3]}%;width:${s[4]}%;background:${['#2dd4bf','#34c9d6','#36c1ea','#38bdf8'][i]};animation-delay:${.2+i*.25}s`;
@@ -425,7 +425,7 @@ const fmt=n=>n.toLocaleString('pt-BR');
 
 /* simulador */
 (function(){
-  let prods=[{n:'Vanish pó 400g',m:158,q:1},{n:'Veja multiuso 500ml',m:400,q:1},{n:'Harpic aroma 20g',m:240,q:2}];
+  let prods=[{n:'Vanish pó 400g',m:158,q:3},{n:'Veja multiuso 500ml',m:400,q:3},{n:'Harpic aroma 20g',m:240,q:3}];
   const box=document.getElementById('prods'),lanes=document.getElementById('lanes'),ph=document.getElementById('phases');
   function draw(){
     box.innerHTML='';
@@ -442,13 +442,13 @@ const fmt=n=>n.toLocaleString('pt-BR');
     calc();
   }
   function calc(){
-    const need=prods.map(p=>Math.ceil(p.m/Math.max(1,p.q)));
+    const need=prods.map(p=>p.m);
     const tot=Math.max(1,...need,0);
     lanes.innerHTML='';
     prods.forEach((p,i)=>{
       const l=document.createElement('div');l.className='lane';
       const w=need[i]/tot*100;
-      l.innerHTML=`<span class="nm" style="color:${CORES[i%6]}">● ${p.n||'produto'}</span><div class="tr"><div class="fill" style="width:0;background:${CORES[i%6]}">${w>28?fmt(need[i])+' pedidos':''}</div></div>`;
+      l.innerHTML=`<span class="nm" style="color:${CORES[i%6]}">● ${p.n||'produto'}</span><div class="tr"><div class="fill" style="width:0;background:${CORES[i%6]}">${w>28?fmt(need[i])+' clientes · '+fmt(need[i]*p.q)+' un':''}</div></div>`;
       lanes.appendChild(l);requestAnimationFrame(()=>l.querySelector('.fill').style.width=w+'%');
     });
     const cortes=[...new Set(need.filter(n=>n>0))].sort((a,b)=>a-b);
@@ -461,9 +461,9 @@ const fmt=n=>n.toLocaleString('pt-BR');
     });
     document.getElementById('sPed').textContent=fmt(cortes.length?cortes[cortes.length-1]:0);
     document.getElementById('sFas').textContent=cortes.length;
-    document.getElementById('sUn').textContent=fmt(prods.reduce((s,p)=>s+p.m,0));
+    document.getElementById('sUn').textContent=fmt(prods.reduce((s,p)=>s+p.m*p.q,0));
   }
-  document.getElementById('add').onclick=()=>{prods.push({n:'Novo produto',m:100,q:1});draw()};
+  document.getElementById('add').onclick=()=>{prods.push({n:'Novo produto',m:100,q:3});draw()};
   draw();
 })();
 

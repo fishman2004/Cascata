@@ -17,7 +17,7 @@ SetCompressor /SOLID lzma
 
 !define APP      "Cascata"
 !define EDITOR   "Kayo Ibiapino"
-!define SITE     "https://github.com/fishman2004/cascata"
+!define SITE     "https://github.com/fishman2004/Cascata"
 !define UNINST   "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cascata"
 
 Name "${APP} ${VERSAO}"

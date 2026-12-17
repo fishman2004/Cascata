@@ -190,9 +190,9 @@ pub fn grafico_cascata(ui: &mut Ui, p: &Paleta, itens: &[ItemMeta], fases: &[Fas
         let r = Rect::from_min_max(pos2(xp(0.0), y - 10.0), pos2(xp(fim), y + 10.0));
         pt.rect_filled(r, CornerRadius::same(6), cor.linear_multiply(0.85));
         let txt = format!(
-            "{} un · {} pedidos",
+            "{} clientes · {} un",
             milhar(it.meta as usize),
-            milhar(it.pedidos_necessarios() as usize)
+            milhar(it.unidades_total() as usize)
         );
         let galeria = pt.layout_no_wrap(txt.clone(), FontId::proportional(12.0), p.sobre_acento);
         if galeria.size().x + 16.0 < r.width() {

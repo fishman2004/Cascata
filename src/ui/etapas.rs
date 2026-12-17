@@ -443,15 +443,15 @@ impl CascataApp {
                         }
                     });
                     ui.end_row();
-                    ui.label("Quantidade para a meta");
+                    ui.label("Meta (clientes)");
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::DragValue::new(&mut self.form.meta)
                                 .range(1..=1_000_000)
                                 .speed(1.0)
-                                .suffix(" un"),
+                                .suffix(" clientes"),
                         );
-                        ui.label(RichText::new("total que precisa ser enviado").color(p.fraco));
+                        ui.label(RichText::new("quantos clientes precisam receber este produto").color(p.fraco));
                     });
                     ui.end_row();
                     ui.label("Unidades por pedido");
@@ -462,8 +462,16 @@ impl CascataApp {
                                 .speed(0.1)
                                 .suffix(" un"),
                         );
-                        let n = self.form.meta.div_ceil(self.form.qtd.max(1));
-                        ui.label(RichText::new(format!("→ {} pedido(s) para bater", milhar(n as usize))).color(p.fraco));
+                        let un = self.form.meta as usize * self.form.qtd.max(1) as usize;
+                        ui.label(
+                            RichText::new(format!(
+                                "→ {} pedidos com {} un = {} un no total (padrão: 3)",
+                                milhar(self.form.meta as usize),
+                                self.form.qtd.max(1),
+                                milhar(un)
+                            ))
+                            .color(p.fraco),
+                        );
                     });
                     ui.end_row();
                     ui.label("Preço unitário");
@@ -570,9 +578,9 @@ impl CascataApp {
                         "Código",
                         "Produto",
                         "Categoria",
-                        "Meta",
-                        "Por pedido",
-                        "Pedidos",
+                        "Meta (clientes)",
+                        "Un/pedido",
+                        "Unidades",
                         "Preço un.",
                         "",
                     ] {
@@ -587,7 +595,7 @@ impl CascataApp {
                         ui.label(RichText::new(&it.categoria).color(p.fraco));
                         ui.label(milhar(it.meta as usize));
                         ui.label(it.qtd_por_pedido.to_string());
-                        ui.label(milhar(it.pedidos_necessarios() as usize));
+                        ui.label(milhar(it.unidades_total() as usize));
                         ui.label(format!("R$ {}", brl(it.preco)));
                         ui.horizontal(|ui| {
                             if ui.small_button("✏").on_hover_text("Editar").clicked() {
@@ -625,7 +633,7 @@ impl CascataApp {
         let fases = plano::fases(&self.cfg.itens);
         let necessarios = plano::pedidos_necessarios(&self.cfg.itens) as usize;
         let disponiveis = self.calculo.com_vendedor.len();
-        let valor: f64 = self.cfg.itens.iter().map(|i| i.preco * i.meta as f64).sum();
+        let valor: f64 = self.cfg.itens.iter().map(|i| i.preco * i.unidades_total() as f64).sum();
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             widgets::numero(ui, &p, &milhar(necessarios), "pedidos (= clientes) necessários", p.acento);
@@ -643,7 +651,7 @@ impl CascataApp {
             ui.set_width(ui.available_width());
             titulo_secao(ui, &p, "A cascata");
             ui.label(
-                RichText::new("Cada produto entra em todos os pedidos até bater a meta; aí ele sai e os outros seguem.")
+                RichText::new("A meta é de clientes: cada produto entra em todos os pedidos até atingir a meta de clientes; aí ele sai e os outros seguem.")
                     .color(p.fraco),
             );
             ui.add_space(8.0);
@@ -677,7 +685,7 @@ impl CascataApp {
                 p.erro,
                 "⚠",
                 &format!(
-                    "Faltam clientes: o plano precisa de {} pedidos e só há {} clientes aptos com vendedor. Aumente as unidades por pedido ou revise a peneira.",
+                    "Faltam clientes: o plano precisa de {} pedidos e só há {} clientes aptos com vendedor. Marque mais ramos, inclua clientes sem vendedor ou revise a peneira.",
                     milhar(necessarios),
                     milhar(disponiveis)
                 ),
@@ -705,7 +713,7 @@ impl CascataApp {
     fn limpar_form(&mut self) {
         self.form = super::FormProduto {
             meta: 100,
-            qtd: 1,
+            qtd: 3,
             ..Default::default()
         };
     }
@@ -935,14 +943,14 @@ impl CascataApp {
                 .iter()
                 .zip(c.plano.faltando.iter())
                 .filter(|(_, f)| **f > 0)
-                .map(|(it, f)| format!("{} ({} un)", it.nome, milhar(*f as usize)))
+                .map(|(it, f)| format!("{} ({} clientes)", it.nome, milhar(*f as usize)))
                 .collect();
             widgets::aviso(
                 ui,
                 &p,
                 p.erro,
                 "⚠",
-                &format!("Não há clientes suficientes nos ramos marcados. Fica faltando: {}. Marque mais ramos ou aumente as unidades por pedido.", falta.join(", ")),
+                &format!("Não há clientes suficientes nos ramos marcados. Fica faltando: {}. Marque mais ramos ou inclua clientes sem vendedor na etapa 3.", falta.join(", ")),
             );
         }
         if self.cfg.pessoas > 1 {
@@ -980,7 +988,13 @@ impl CascataApp {
                     let cor = if env >= it.meta { p.ok } else { p.erro };
                     widgets::pilula(
                         ui,
-                        &format!("{} · {} / {}", it.categoria, milhar(env as usize), milhar(it.meta as usize)),
+                        &format!(
+                            "{} · {} / {} clientes · {} un",
+                            it.categoria,
+                            milhar(env as usize),
+                            milhar(it.meta as usize),
+                            milhar(env as usize * it.qtd_por_pedido.max(1) as usize)
+                        ),
                         cor,
                     );
                 }

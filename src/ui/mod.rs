@@ -214,7 +214,7 @@ impl CascataApp {
             busca_vendedor: String::new(),
             form: FormProduto {
                 meta: 100,
-                qtd: 1,
+                qtd: 3,
                 ..Default::default()
             },
             calculo: Calculo::default(),
@@ -779,7 +779,7 @@ impl CascataApp {
             ui.label("Monta a lista de bonificações para bater metas de fornecedor: peneira os clientes, distribui os produtos em cascata e divide o trabalho entre quem vai digitar.");
             ui.add_space(6.0);
             ui.label(RichText::new("Feito em Rust com egui · por Kayo Ibiapino").color(p.fraco));
-            ui.hyperlink_to("github.com/fishman2004/cascata", "https://github.com/fishman2004/cascata");
+            ui.hyperlink_to("github.com/fishman2004/Cascata", "https://github.com/fishman2004/Cascata");
         });
         self.mostrar_sobre = aberto;
     }

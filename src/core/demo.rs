@@ -201,7 +201,7 @@ pub fn itens_demo() -> Vec<ItemMeta> {
             nome: "VANISH PO REFIL 400GR PINK".into(),
             categoria: "VANISH".into(),
             meta: 158,
-            qtd_por_pedido: 1,
+            qtd_por_pedido: 3,
             preco: 19.79,
         },
         ItemMeta {
@@ -209,7 +209,7 @@ pub fn itens_demo() -> Vec<ItemMeta> {
             nome: "VEJA MULTIUSO 500ML ORIGINAL 10% OFF".into(),
             categoria: "VEJA".into(),
             meta: 400,
-            qtd_por_pedido: 1,
+            qtd_por_pedido: 3,
             preco: 5.29,
         },
         ItemMeta {
@@ -217,7 +217,7 @@ pub fn itens_demo() -> Vec<ItemMeta> {
             nome: "HARPIC AROMA PLUS 20G LAVANDA".into(),
             categoria: "HARPIC".into(),
             meta: 240,
-            qtd_por_pedido: 2,
+            qtd_por_pedido: 3,
             preco: 3.79,
         },
     ]

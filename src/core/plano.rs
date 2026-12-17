@@ -1,6 +1,7 @@
 //! Etapa 2 — o plano em cascata.
 //!
-//! Exemplo: meta de 158 Vanish e 400 Veja (1 un. por pedido).
+//! A meta de cada produto é de CLIENTES atendidos (um pedido por cliente).
+//! Exemplo: meta de 158 clientes com Vanish e 400 com Veja (3 un. cada).
 //! Pedidos 1–158 levam Vanish + Veja; a meta de Vanish bate, então os
 //! pedidos 159–400 levam só Veja. Cada item sai do pedido quando bate a meta.
 
@@ -21,8 +22,6 @@ impl Fase {
 }
 
 /// As fases, calculadas só a partir dos itens (antes de saber os clientes).
-/// Considera pedidos "cheios"; a última unidade de cada item pode sair
-/// num pedido menor quando a meta não é múltipla da quantidade por pedido.
 pub fn fases(itens: &[ItemMeta]) -> Vec<Fase> {
     let mut cortes: Vec<u32> = itens.iter().map(|i| i.pedidos_necessarios()).filter(|n| *n > 0).collect();
     cortes.sort_unstable();
@@ -132,8 +131,9 @@ impl Pedido {
 #[derive(Clone, Debug, Default)]
 pub struct PlanoCascata {
     pub pedidos: Vec<Pedido>,
-    /// Quanto faltou de cada item (0 = meta batida).
+    /// Quantos clientes faltaram para cada item (0 = meta batida).
     pub faltando: Vec<u32>,
+    /// Quantos clientes receberam cada item.
     pub enviado: Vec<u32>,
 }
 
@@ -158,10 +158,9 @@ pub fn montar(clientes: &[ClienteVendedor], itens: &[ItemMeta]) -> PlanoCascata 
             if faltando[k] == 0 {
                 continue;
             }
-            let q = it.qtd_por_pedido.max(1).min(faltando[k]);
-            faltando[k] -= q;
-            enviado[k] += q;
-            linhas.push((k, q));
+            faltando[k] -= 1;
+            enviado[k] += 1;
+            linhas.push((k, it.qtd_por_pedido.max(1)));
         }
         pedidos.push(Pedido {
             numero: pedidos.len() as u32 + 1,
@@ -220,15 +219,22 @@ mod tests {
         assert!(p.metas_batidas());
         assert_eq!(p.pedidos[157].linhas.len(), 2);
         assert_eq!(p.pedidos[158].linhas, vec![(1, 1)]);
+        assert_eq!(p.pedidos[0].linhas, vec![(0, 1), (1, 1)]);
         assert_eq!(p.enviado, vec![158, 400]);
     }
 
+    /// Meta é de clientes: 10 clientes × 3 un = 10 pedidos com 3 un cada.
     #[test]
-    fn qtd_por_pedido_e_sobra() {
-        let itens = vec![item(1, 10, 3)];
+    fn meta_e_de_clientes() {
+        let itens = vec![item(1, 10, 3), item(2, 4, 3)];
+        assert_eq!(pedidos_necessarios(&itens), 10);
         let p = montar(&clientes(50), &itens);
-        assert_eq!(p.pedidos.len(), 4);
-        assert_eq!(p.pedidos[3].linhas, vec![(0, 1)]);
+        assert_eq!(p.pedidos.len(), 10);
+        assert!(p.pedidos.iter().all(|pd| pd.linhas.iter().all(|(_, q)| *q == 3)));
+        assert_eq!(p.enviado, vec![10, 4]);
+        assert_eq!(p.pedidos[3].linhas, vec![(0, 3), (1, 3)]);
+        assert_eq!(p.pedidos[4].linhas, vec![(0, 3)]);
+        assert_eq!(itens[0].unidades_total(), 30);
     }
 
     #[test]

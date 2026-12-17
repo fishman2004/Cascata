@@ -56,18 +56,22 @@ pub struct ItemMeta {
     pub codigo: i64,
     pub nome: String,
     pub categoria: String,
-    /// Quantidade total que precisa ser enviada para bater a meta.
+    /// Meta = quantos CLIENTES precisam receber o produto (1 pedido por cliente).
     pub meta: u32,
-    /// Quantas unidades vão em cada pedido.
+    /// Quantas unidades vão em cada pedido (padrão: 3).
     pub qtd_por_pedido: u32,
     pub preco: f64,
 }
 
 impl ItemMeta {
-    /// Quantos pedidos este item precisa para bater a meta sozinho.
+    /// Quantos pedidos (clientes) este item precisa: a própria meta.
     pub fn pedidos_necessarios(&self) -> u32 {
-        let q = self.qtd_por_pedido.max(1);
-        self.meta.div_ceil(q)
+        self.meta
+    }
+
+    /// Unidades enviadas no total se a meta bater.
+    pub fn unidades_total(&self) -> u64 {
+        self.meta as u64 * self.qtd_por_pedido.max(1) as u64
     }
 }
 
