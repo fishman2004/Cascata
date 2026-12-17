@@ -33,7 +33,10 @@ fn main() -> eframe::Result {
     if let Some(i) = icone {
         viewport = viewport.with_icon(i);
     }
-    let usar_glow = args.iter().any(|a| a == "--glow");
+    // Ordem de tentativa: DirectX 12 (wgpu) e, se não subir, OpenGL.
+    // Cada tentativa roda num processo novo porque a janela só pode ser
+    // criada uma vez por processo.
+    let usar_glow = args.iter().any(|a| a == "--glow") || !cfg!(windows);
     let mut opcoes = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -44,52 +47,78 @@ fn main() -> eframe::Result {
         opcoes.renderer = eframe::Renderer::Wgpu;
     }
     registro::escrever(&format!("abrindo janela com {:?}", opcoes.renderer));
-    let r = eframe::run_native(
-        "Cascata",
-        opcoes,
-        Box::new(move |cc| {
-            let args = args2;
-            registro::escrever("janela criada, montando interface");
-            let mut app = ui::CascataApp::new(cc);
-            if demo {
-                app.modo_demo();
-            }
-            let valor = |chave: &str| {
-                args.iter()
-                    .find_map(|a| a.strip_prefix(chave))
-                    .and_then(|v| v.parse::<usize>().ok())
-            };
-            if let Some(t) = valor("--tema=") {
-                app.cfg.tema = t;
-            }
-            if let Some(n) = valor("--etapa=") {
-                app.ir_para(n);
-            }
-            Ok(Box::new(app))
-        }),
-    );
-    match &r {
-        Ok(()) => registro::escrever("fechado normalmente"),
-        Err(e) => registro::escrever(&format!("falha ao abrir a janela: {e}")),
-    }
-    if let Err(e) = &r {
-        if cfg!(windows) && !usar_glow {
-            // DirectX não subiu: tenta de novo com OpenGL num processo novo.
-            if let Ok(exe) = std::env::current_exe() {
-                let mut a = args.clone();
-                a.push("--glow".into());
-                registro::escrever("tentando de novo com OpenGL (--glow)");
-                if std::process::Command::new(exe).args(a).spawn().is_ok() {
-                    return Ok(());
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        eframe::run_native(
+            "Cascata",
+            opcoes,
+            Box::new(move |cc| {
+                let args = args2;
+                registro::escrever("janela criada, montando interface");
+                registro::JANELA_ABERTA.store(true, std::sync::atomic::Ordering::SeqCst);
+                let mut app = ui::CascataApp::new(cc);
+                if demo {
+                    app.modo_demo();
                 }
-            }
+                let valor = |chave: &str| {
+                    args.iter()
+                        .find_map(|a| a.strip_prefix(chave))
+                        .and_then(|v| v.parse::<usize>().ok())
+                };
+                // Atalhos de teste: --pasta=<pasta> --carregar --itens-demo
+                if let Some(p) = args.iter().find_map(|a| a.strip_prefix("--pasta=")) {
+                    app.cfg.pasta = p.to_string();
+                    app.procurar_bases();
+                }
+                if args.iter().any(|a| a == "--carregar") {
+                    app.carregar_agora();
+                }
+                if args.iter().any(|a| a == "--itens-demo") {
+                    app.cfg.itens = core::demo::itens_demo();
+                }
+                if let Some(t) = valor("--tema=") {
+                    app.cfg.tema = t;
+                }
+                if let Some(n) = valor("--etapa=") {
+                    app.ir_para(n);
+                }
+                Ok(Box::new(app))
+            }),
+        )
+        .map_err(|e| e.to_string())
+    }))
+    .unwrap_or_else(|_| Err(registro::ultimo_panico()));
+
+    let erro = match r {
+        Ok(()) => {
+            registro::escrever("fechado normalmente");
+            return Ok(());
         }
+        Err(e) => e,
+    };
+    registro::escrever(&format!("falha: {erro}"));
+    if registro::JANELA_ABERTA.load(std::sync::atomic::Ordering::SeqCst) {
         mostrar_erro(&format!(
-            "O Cascata não conseguiu abrir a janela.\n\n{e}\n\nDetalhes em: {}",
+            "O Cascata encontrou um erro e precisa fechar.\n\n{erro}\n\nDetalhes em: {}",
             registro::onde()
         ));
+        std::process::exit(1);
     }
-    r
+    if !usar_glow {
+        // DirectX não subiu: tenta de novo com OpenGL num processo novo.
+        if let Ok(exe) = std::env::current_exe() {
+            let mut a: Vec<String> = args.iter().filter(|x| *x != "--glow").cloned().collect();
+            a.push("--glow".into());
+            registro::escrever("tentando de novo com OpenGL (--glow)");
+            if std::process::Command::new(exe).args(a).spawn().is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    mostrar_erro(&format!(
+        "O Cascata não conseguiu abrir a janela.\n\n{erro}\n\nDetalhes em: {}",
+        registro::onde()
+    ));
+    std::process::exit(1);
 }
 
 #[cfg(windows)]

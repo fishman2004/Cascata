@@ -275,19 +275,17 @@ pub fn chip_ramo(ui: &mut Ui, p: &Paleta, marcado: bool, nome: &str, qtd: usize,
     } else {
         pt.circle_stroke(c, 8.5, Stroke::new(1.5, p.fraco));
     }
-    let max_txt = rect.width() - 90.0;
-    let galeria = pt.layout_no_wrap(
-        nome.to_string(),
-        FontId::proportional(14.0),
-        if marcado { p.texto } else { p.fraco },
-    );
-    let nome_vis = if galeria.size().x > max_txt {
-        let mut t: String = nome.chars().take(((max_txt / 8.0) as usize).max(4)).collect();
-        t.push('…');
-        t
-    } else {
-        nome.to_string()
-    };
+    let max_txt = rect.width() - 96.0;
+    let cor_txt = if marcado { p.texto } else { p.fraco };
+    let largura = |t: &str| pt.layout_no_wrap(t.to_string(), FontId::proportional(14.0), cor_txt).size().x;
+    let mut nome_vis = nome.to_string();
+    if largura(&nome_vis) > max_txt {
+        let mut chars: Vec<char> = nome.chars().collect();
+        while chars.len() > 1 && largura(&format!("{}…", chars.iter().collect::<String>())) > max_txt {
+            chars.pop();
+        }
+        nome_vis = format!("{}…", chars.iter().collect::<String>().trim_end());
+    }
     pt.text(
         pos2(rect.left() + 38.0, rect.center().y),
         Align2::LEFT_CENTER,

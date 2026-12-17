@@ -256,6 +256,14 @@ impl CascataApp {
         self.carregando = Some(rx);
     }
 
+    /// Carrega as bases na hora (sem thread), usado pelo atalho `--carregar`.
+    pub fn carregar_agora(&mut self) {
+        match bases::carregar(&self.caminhos, &self.cfg.colunas) {
+            Ok(b) => self.usar_bases(b),
+            Err(e) => self.erro = Some(e),
+        }
+    }
+
     pub fn usar_bases(&mut self, b: Bases) {
         self.peneira = Some(peneira::peneirar(&b));
         self.bases = Some(b);

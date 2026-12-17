@@ -7,6 +7,13 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 static ARQUIVO: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// Vira `true` quando a janela já abriu (aí um erro é do programa, não do vídeo).
+pub static JANELA_ABERTA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ULTIMO_PANICO: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn ultimo_panico() -> String {
+    ULTIMO_PANICO.lock().map(|s| s.clone()).unwrap_or_default()
+}
 
 fn caminho() -> Option<PathBuf> {
     ARQUIVO
@@ -44,7 +51,7 @@ pub fn onde() -> String {
         .unwrap_or_else(|| "(sem log)".into())
 }
 
-/// Captura qualquer pânico: grava no log e mostra uma janela de erro.
+/// Captura qualquer pânico e grava no log (quem mostra o aviso é o `main`).
 pub fn instalar() {
     std::panic::set_hook(Box::new(|info| {
         let local = info
