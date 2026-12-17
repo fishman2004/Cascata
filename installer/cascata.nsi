@@ -1,5 +1,5 @@
 ; Instalador do Cascata (NSIS 3)
-; Gera: Cascata-Setup-<versão>.exe
+; Gera: Instalar Cascata.exe
 ; Uso:  makensis -DVERSAO=1.0.0 -DEXE=..\target\release\cascata.exe cascata.nsi
 
 Unicode true
@@ -12,7 +12,7 @@ SetCompressor /SOLID lzma
   !define EXE "..\target\release\cascata.exe"
 !endif
 !ifndef SAIDA
-  !define SAIDA "Cascata-Setup-${VERSAO}.exe"
+  !define SAIDA "Instalar Cascata.exe"
 !endif
 
 !define APP      "Cascata"
@@ -41,7 +41,7 @@ VIAddVersionKey "LegalCopyright" "MIT"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Bem-vindo ao ${APP}"
 !define MUI_WELCOMEPAGE_TEXT "O ${APP} monta a lista de bonificações para bater a meta do fornecedor: peneira os clientes, distribui os produtos em cascata e divide o trabalho entre quem vai digitar.$\r$\n$\r$\nNão precisa de permissão de administrador."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\cascata.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Cascata.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir o ${APP} agora"
 !define MUI_FINISHPAGE_LINK "Página do projeto no GitHub"
 !define MUI_FINISHPAGE_LINK_LOCATION "${SITE}"
@@ -58,18 +58,22 @@ VIAddVersionKey "LegalCopyright" "MIT"
 Section "Cascata (obrigatório)" SecApp
   SectionIn RO
   ; fecha uma versão aberta antes de atualizar
-  nsExec::Exec 'taskkill /IM cascata.exe /F'
+  nsExec::Exec 'taskkill /IM Cascata.exe /F'
   SetOutPath "$INSTDIR"
-  File "${EXE}"
+  ; limpa nomes da versão 1.0.0
+  Delete "$INSTDIR\cascata.exe"
+  Delete "$INSTDIR\Desinstalar.exe"
+  Delete "$SMPROGRAMS\${APP}\*.lnk"
+  File "/oname=Cascata.exe" "${EXE}"
   File "..\assets\icon.ico"
   File "..\LICENSE"
 
   CreateDirectory "$SMPROGRAMS\${APP}"
-  CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\cascata.exe" "" "$INSTDIR\icon.ico"
-  CreateShortcut "$SMPROGRAMS\${APP}\${APP} (demonstração).lnk" "$INSTDIR\cascata.exe" "--demo" "$INSTDIR\icon.ico"
-  CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar.exe"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\Cascata.exe" "" "$INSTDIR\icon.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\${APP} (demonstração).lnk" "$INSTDIR\Cascata.exe" "--demo" "$INSTDIR\icon.ico"
+  CreateShortcut "$SMPROGRAMS\${APP}\Desinstalar ${APP}.lnk" "$INSTDIR\Desinstalar Cascata.exe"
 
-  WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  WriteUninstaller "$INSTDIR\Desinstalar Cascata.exe"
   WriteRegStr HKCU "Software\${APP}" "Pasta" "$INSTDIR"
   WriteRegStr HKCU "${UNINST}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINST}" "DisplayVersion" "${VERSAO}"
@@ -77,13 +81,13 @@ Section "Cascata (obrigatório)" SecApp
   WriteRegStr HKCU "${UNINST}" "URLInfoAbout" "${SITE}"
   WriteRegStr HKCU "${UNINST}" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${UNINST}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\Desinstalar Cascata.exe"'
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST}" "NoRepair" 1
 SectionEnd
 
 Section "Atalho na área de trabalho" SecDesk
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\cascata.exe" "" "$INSTDIR\icon.ico"
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Cascata.exe" "" "$INSTDIR\icon.ico"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -92,11 +96,13 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
-  nsExec::Exec 'taskkill /IM cascata.exe /F'
-  Delete "$INSTDIR\cascata.exe"
+  nsExec::Exec 'taskkill /IM Cascata.exe /F'
+  Delete "$INSTDIR\Cascata.exe"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\Desinstalar Cascata.exe"
   Delete "$INSTDIR\Desinstalar.exe"
+  Delete "$INSTDIR\Cascata.log"
   RMDir "$INSTDIR"
   Delete "$DESKTOP\${APP}.lnk"
   RMDir /r "$SMPROGRAMS\${APP}"

@@ -2,6 +2,7 @@
 
 mod cli;
 mod core;
+mod registro;
 mod ui;
 
 fn main() -> eframe::Result {
@@ -13,6 +14,13 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    registro::instalar();
+    registro::escrever(&format!(
+        "Cascata {} iniciando · {} · args {:?}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+        args
+    ));
     let demo = args.iter().any(|a| a == "--demo");
     let args2 = args.clone();
 
@@ -35,11 +43,13 @@ fn main() -> eframe::Result {
     if !usar_glow {
         opcoes.renderer = eframe::Renderer::Wgpu;
     }
+    registro::escrever(&format!("abrindo janela com {:?}", opcoes.renderer));
     let r = eframe::run_native(
         "Cascata",
         opcoes,
         Box::new(move |cc| {
             let args = args2;
+            registro::escrever("janela criada, montando interface");
             let mut app = ui::CascataApp::new(cc);
             if demo {
                 app.modo_demo();
@@ -58,24 +68,32 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     );
+    match &r {
+        Ok(()) => registro::escrever("fechado normalmente"),
+        Err(e) => registro::escrever(&format!("falha ao abrir a janela: {e}")),
+    }
     if let Err(e) = &r {
         if cfg!(windows) && !usar_glow {
             // DirectX não subiu: tenta de novo com OpenGL num processo novo.
             if let Ok(exe) = std::env::current_exe() {
                 let mut a = args.clone();
                 a.push("--glow".into());
+                registro::escrever("tentando de novo com OpenGL (--glow)");
                 if std::process::Command::new(exe).args(a).spawn().is_ok() {
                     return Ok(());
                 }
             }
         }
-        mostrar_erro(&format!("O Cascata não conseguiu abrir a janela.\n\n{e}"));
+        mostrar_erro(&format!(
+            "O Cascata não conseguiu abrir a janela.\n\n{e}\n\nDetalhes em: {}",
+            registro::onde()
+        ));
     }
     r
 }
 
 #[cfg(windows)]
-fn mostrar_erro(msg: &str) {
+pub fn mostrar_erro(msg: &str) {
     let _ = rfd::MessageDialog::new()
         .set_title("Cascata")
         .set_description(msg)
@@ -83,7 +101,7 @@ fn mostrar_erro(msg: &str) {
         .show();
 }
 #[cfg(not(windows))]
-fn mostrar_erro(msg: &str) {
+pub fn mostrar_erro(msg: &str) {
     eprintln!("{msg}");
 }
 

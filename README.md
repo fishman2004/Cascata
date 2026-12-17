@@ -72,12 +72,12 @@ Uma pasta `Cascata AAAA-MM-DD HHhMM` com:
 
 ## Instalação
 
-1. Baixe o **`Cascata-Setup-x.y.z.exe`** em [Releases](https://github.com/fishman2004/cascata/releases/latest).
+1. Baixe o **`Instalar Cascata.exe`** em [Releases](https://github.com/fishman2004/cascata/releases/latest).
 2. Instale — **não precisa de administrador** (vai para `%LOCALAPPDATA%\Programs\Cascata`).
 3. Abra pelo menu Iniciar. Para testar sem os relatórios do ERP, use o atalho **Cascata (demonstração)** ou o botão *Modo demonstração*.
 
-Prefere sem instalar? Use o `Cascata-x.y.z-portatil.exe`.
-Para desinstalar: *Configurações → Aplicativos* ou o atalho *Desinstalar Cascata* (ele pergunta se apaga as configurações salvas).
+Prefere sem instalar? Baixe só o `Cascata.exe` e abra.
+Para desinstalar: *Configurações → Aplicativos* ou o atalho *Desinstalar Cascata* no menu Iniciar (ele pergunta se apaga as configurações salvas).
 
 ### As bases
 
