@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cascata — bonificações em cascata</title>
+<meta name="description" content="Peneira os clientes, distribui os produtos até bater cada meta e divide o trabalho entre quem vai digitar. App para Windows feito em Rust.">
+<meta property="og:title" content="Cascata — bonificações em cascata">
+<meta property="og:description" content="Planejador de bonificações feito em Rust: peneira, cascata de metas e divisão por vendedor.">
+<meta property="og:image" content="img/etapa2-cascata.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Sora:wght@600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#071113; --bg2:#0b1a1d; --card:#10232700; --card-s:#122629; --line:#1f3b3d;
+  --tx:#e4f1ef; --mute:#86a3a0; --a:#2dd4bf; --b:#38bdf8; --c:#a78bfa; --d:#f472b6; --ok:#4ade80; --warn:#fbbf24;
+  --r:18px; --max:1160px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--tx);font:16px/1.6 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+h1,h2,h3{font-family:Sora,Inter,sans-serif;letter-spacing:-.02em;line-height:1.1}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+
+/* fundo */
+.glow{position:fixed;inset:-20vh -10vw auto auto;width:70vw;height:70vh;background:radial-gradient(closest-side,#2dd4bf22,transparent);filter:blur(20px);pointer-events:none;z-index:0}
+.glow.two{inset:auto auto -20vh -20vw;background:radial-gradient(closest-side,#38bdf81c,transparent)}
+.grid-bg{position:absolute;inset:0;background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);background-size:48px 48px;mask-image:radial-gradient(ellipse at 50% 0%,#000 30%,transparent 75%);pointer-events:none}
+
+/* nav */
+nav{position:sticky;top:0;z-index:20;backdrop-filter:blur(14px);background:#071113cc;border-bottom:1px solid #ffffff0d}
+nav .wrap{display:flex;align-items:center;gap:20px;height:64px}
+.brand{display:flex;align-items:center;gap:10px;font-family:Sora;font-weight:700;font-size:19px}
+.brand img{width:30px;height:30px}
+nav .links{margin-left:auto;display:flex;gap:22px;color:var(--mute);font-size:14.5px}
+nav .links a:hover{color:var(--tx)}
+.btn{display:inline-flex;align-items:center;gap:9px;padding:12px 20px;border-radius:12px;font-weight:600;font-size:15px;transition:.2s;border:1px solid transparent;white-space:nowrap}
+.btn.pri{background:linear-gradient(135deg,var(--a),var(--b));color:#03201c;box-shadow:0 10px 30px -10px #2dd4bf88}
+.btn.pri:hover{transform:translateY(-2px);box-shadow:0 16px 40px -12px #2dd4bfaa}
+.btn.sec{border-color:var(--line);background:#ffffff06;color:var(--tx);font-family:inherit}
+.btn.sec:hover{border-color:var(--a)}
+nav .btn{padding:8px 14px;font-size:14px}
+
+/* hero */
+header{position:relative;padding:90px 0 40px;z-index:1}
+.pill{display:inline-flex;gap:8px;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:99px;font-size:13px;color:var(--mute);background:#ffffff05}
+.pill b{color:var(--a);font-weight:600}
+.hero{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
+.hero h1{font-size:clamp(40px,6vw,72px);font-weight:800;margin:20px 0 18px}
+.hero h1 em{font-style:normal;background:linear-gradient(120deg,var(--a),var(--b) 60%,var(--c));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.lead{font-size:19px;color:var(--mute);max-width:560px}
+.cta{display:flex;gap:12px;margin-top:30px;flex-wrap:wrap}
+.meta-row{display:flex;gap:26px;margin-top:34px;color:var(--mute);font-size:13.5px;flex-wrap:wrap}
+.meta-row span{display:flex;align-items:center;gap:7px}
+.meta-row i{width:7px;height:7px;border-radius:50%;background:var(--a);display:inline-block}
+
+/* cascata animada */
+.falls{position:relative;aspect-ratio:1/0.92;border-radius:28px;background:linear-gradient(160deg,#0f2a2e,#071618);border:1px solid #2dd4bf30;padding:34px;overflow:hidden;box-shadow:0 40px 80px -40px #000}
+.falls .step{position:absolute;height:13%;border-radius:14px;display:flex;align-items:center;padding:0 18px;font:600 14px/1 Inter;color:#03201c;opacity:0;transform:translateX(-30px);animation:in .7s cubic-bezier(.2,.8,.2,1) forwards}
+.falls .step small{margin-left:auto;font-weight:500;opacity:.75}
+.falls .drop{position:absolute;width:10px;border-radius:6px;background:linear-gradient(#38bdf8,#38bdf800);opacity:0;animation:pour 1.8s ease-in-out infinite}
+@keyframes in{to{opacity:1;transform:none}}
+@keyframes pour{0%{opacity:0;transform:translateY(-8px) scaleY(.3)}30%{opacity:1}100%{opacity:0;transform:translateY(16px) scaleY(1)}}
+.falls .cap{position:absolute;left:34px;bottom:26px;right:34px;display:flex;justify-content:space-between;color:var(--mute);font-size:12.5px}
+
+section{position:relative;z-index:1;padding:90px 0}
+.kicker{font:600 12.5px Inter;letter-spacing:.16em;text-transform:uppercase;color:var(--a);margin-bottom:12px}
+h2{font-size:clamp(30px,4vw,46px);margin-bottom:16px}
+.sub{color:var(--mute);font-size:18px;max-width:680px}
+
+/* problema */
+.pain{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px}
+.card{background:var(--card-s);border:1px solid var(--line);border-radius:var(--r);padding:26px}
+.card h3{font-size:19px;margin:12px 0 8px}
+.card p{color:var(--mute);font-size:15px}
+.ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:20px;background:#2dd4bf18;color:var(--a)}
+
+/* funil */
+.funnel{margin-top:44px;display:grid;gap:10px}
+.frow{display:grid;grid-template-columns:320px 1fr 80px;gap:16px;align-items:center;font-size:14.5px}
+.frow .bar{height:16px;border-radius:8px;background:#ffffff0a;position:relative;overflow:hidden}
+.frow .bar b{position:absolute;top:0;bottom:0;border-radius:8px;transition:width 1.2s cubic-bezier(.2,.8,.2,1),left 1.2s cubic-bezier(.2,.8,.2,1);width:0}
+.frow .n{font-family:"JetBrains Mono";text-align:right;color:var(--mute)}
+.frow.last .n{color:var(--ok);font-weight:600}
+
+/* passos */
+.steps{display:grid;gap:22px;margin-top:46px}
+.stepc{display:grid;grid-template-columns:.9fr 1.1fr;gap:40px;align-items:center;padding:30px;border-radius:24px;background:linear-gradient(180deg,#10232680,#0b1a1d80);border:1px solid var(--line)}
+.stepc:nth-child(even){grid-template-columns:1.1fr .9fr}
+.stepc:nth-child(even) .txt{order:2}
+.num{font:800 15px Sora;color:#03201c;background:var(--a);width:34px;height:34px;border-radius:10px;display:grid;place-items:center;margin-bottom:14px}
+.stepc h3{font-size:26px;margin-bottom:10px}
+.stepc p{color:var(--mute)}
+.stepc ul{margin:14px 0 0 0;list-style:none;display:grid;gap:7px;font-size:15px}
+.stepc li::before{content:"→";color:var(--a);margin-right:8px}
+.shot{border-radius:14px;overflow:hidden;border:1px solid #ffffff14;box-shadow:0 30px 60px -30px #000;background:#0b1416}
+.shot img{display:block;width:100%;height:auto}
+
+/* simulador */
+.sim{display:grid;grid-template-columns:380px 1fr;gap:26px;margin-top:40px}
+.sim .panel{background:var(--card-s);border:1px solid var(--line);border-radius:var(--r);padding:22px}
+.prod{display:grid;grid-template-columns:1fr 84px 64px 28px;gap:8px;margin-bottom:8px;align-items:center}
+.prod input{width:100%;background:#071113;border:1px solid var(--line);color:var(--tx);border-radius:9px;padding:9px 10px;font:14px Inter}
+.prod input:focus{outline:none;border-color:var(--a)}
+.prod .x{background:none;border:0;color:var(--mute);cursor:pointer;font-size:18px}
+.hd{display:grid;grid-template-columns:1fr 84px 64px 28px;gap:8px;color:var(--mute);font-size:12px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.08em}
+.add{margin-top:6px;background:none;border:1px dashed var(--line);color:var(--mute);border-radius:9px;padding:9px;width:100%;cursor:pointer;font:14px Inter}
+.add:hover{border-color:var(--a);color:var(--a)}
+.chart{position:relative}
+.lane{display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:center;margin-bottom:12px;font-size:14px}
+.lane .tr{height:28px;position:relative}
+.lane .fill{position:absolute;left:0;top:0;bottom:0;border-radius:9px;display:flex;align-items:center;padding-left:10px;font:600 12px Inter;color:#03201c;white-space:nowrap;transition:width .5s cubic-bezier(.2,.8,.2,1)}
+.lane .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phases{margin-top:18px;display:grid;gap:8px}
+.ph{display:flex;gap:10px;align-items:baseline;font-size:14.5px;flex-wrap:wrap}
+.ph .tag{font:600 12px Inter;padding:3px 10px;border-radius:99px;background:#2dd4bf22;color:var(--a)}
+.ph .rng{font-family:"JetBrains Mono";font-weight:600}
+.stats{display:flex;gap:12px;margin-bottom:22px;flex-wrap:wrap}
+.stat{background:#071113;border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:150px}
+.stat b{display:block;font:700 26px Sora;color:var(--a)}
+.stat span{font-size:12.5px;color:var(--mute)}
+
+/* divisão */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin-top:40px;align-items:start}
+.lists{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.lst{background:var(--card-s);border:1px solid var(--line);border-radius:14px;padding:14px}
+.lst h4{font:700 14px Sora;margin-bottom:10px;display:flex;justify-content:space-between}
+.lst h4 span{color:var(--a)}
+.chip{border-radius:8px;padding:6px 9px;font-size:12.5px;margin-bottom:6px;display:flex;justify-content:space-between;color:#03201c;font-weight:600}
+
+/* temas */
+.themes{margin-top:36px}
+.tbtns{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.tbtns button{background:#ffffff06;border:1px solid var(--line);color:var(--tx);padding:9px 14px;border-radius:10px;cursor:pointer;font:500 14px Inter;display:flex;gap:8px;align-items:center}
+.tbtns button i{width:12px;height:12px;border-radius:50%}
+.tbtns button.on{border-color:var(--a);background:#2dd4bf18}
+
+/* stack */
+.stack{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:36px}
+.stack .card h3{font-size:17px}
+.code{margin-top:26px;background:#050c0d;border:1px solid var(--line);border-radius:14px;padding:20px;font:13.5px/1.7 "JetBrains Mono";color:#a5c5c1;overflow-x:auto}
+.code .c{color:#56716e}.code .k{color:var(--a)}
+
+/* download */
+.dl{text-align:center;padding:70px 24px;border-radius:30px;background:radial-gradient(ellipse at top,#2dd4bf26,transparent 60%),var(--bg2);border:1px solid #2dd4bf30}
+.dl h2{font-size:clamp(32px,4.5vw,52px)}
+.dl .cta{justify-content:center}
+.dl small{display:block;color:var(--mute);margin-top:18px;font-size:13.5px}
+footer{padding:40px 0 60px;color:var(--mute);font-size:14px;position:relative;z-index:1}
+footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+
+.reveal{opacity:0;transform:translateY(24px);transition:opacity .8s ease,transform .8s cubic-bezier(.2,.8,.2,1)}
+.reveal.vis{opacity:1;transform:none}
+
+@media (max-width:960px){
+  .hero,.stepc,.stepc:nth-child(even),.sim,.split{grid-template-columns:1fr}
+  .stepc:nth-child(even) .txt{order:0}
+  .pain,.stack{grid-template-columns:1fr 1fr}
+  nav .links{display:none}
+  .frow{grid-template-columns:1fr 60px}
+  .frow .bar{grid-column:1/-1;grid-row:2}
+}
+@media (max-width:600px){
+  .pain,.stack,.lists{grid-template-columns:1fr}
+  header{padding-top:50px}
+  section{padding:64px 0}
+  .stepc{padding:20px}
+  .sim{grid-template-columns:1fr}
+  .lane{grid-template-columns:96px 1fr}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}.falls .step{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="glow"></div><div class="glow two"></div>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.svg" alt="">Cascata</a>
+    <div class="links">
+      <a href="#como">Como funciona</a>
+      <a href="#simulador">Simulador</a>
+      <a href="#temas">Temas</a>
+      <a href="#dentro">Por dentro</a>
+    </div>
+    <a class="btn sec" href="https://github.com/fishman2004/cascata">GitHub</a>
+  </div>
+</nav>
+
+<header>
+  <div class="grid-bg"></div>
+  <div class="wrap hero">
+    <div>
+      <span class="pill"><b>v1.0</b> App para Windows · feito em Rust</span>
+      <h1>Bonificações que caem <em>em cascata</em> até a meta bater.</h1>
+      <p class="lead">O Cascata lê os relatórios do ERP, peneira quem pode receber, distribui os produtos pedido a pedido e entrega uma lista pronta para cada digitador — sem quebrar a carteira de nenhum vendedor.</p>
+      <div class="cta">
+        <a class="btn pri" href="https://github.com/fishman2004/cascata/releases/latest">⬇ Baixar para Windows</a>
+        <a class="btn sec" href="#simulador">Testar o modo cascata</a>
+      </div>
+      <div class="meta-row">
+        <span><i></i>Um .exe, sem dependências</span>
+        <span><i style="background:var(--b)"></i>Instala sem administrador</span>
+        <span><i style="background:var(--c)"></i>Modo demonstração embutido</span>
+      </div>
+    </div>
+    <div class="falls" id="falls" aria-hidden="true">
+      <div class="cap"><span>pedido 1</span><span>meta batida ✓</span></div>
+    </div>
+  </div>
+</header>
+
+<section id="problema">
+  <div class="wrap reveal">
+    <div class="kicker">O problema</div>
+    <h2>Horas montando lista à mão.</h2>
+    <p class="sub">Para bater a meta de um fornecedor, a equipe envia produtos bonificados a quem ainda não comprou no mês. Só que montar essa lista era um trabalho de cruzar sete planilhas.</p>
+    <div class="pain">
+      <div class="card"><div class="ico">⌕</div><h3>Peneira manual</h3><p>Tirar quem já comprou, quem está bloqueado, quem tem duplicata vencida e quem tem condição especial — uma planilha de cada vez.</p></div>
+      <div class="card"><div class="ico" style="background:#38bdf818;color:var(--b)">≋</div><h3>Conta de cabeça</h3><p>Quantos pedidos de cada produto até a meta? Quando um bate, o próximo pedido leva o quê? Errar aqui é bonificar de mais ou de menos.</p></div>
+      <div class="card"><div class="ico" style="background:#a78bfa18;color:var(--c)">⇶</div><h3>Divisão desigual</h3><p>Repartir entre quem vai digitar sem separar os pedidos de um mesmo vendedor em listas diferentes.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="como">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="kicker">A peneira</div>
+      <h2>Cada cliente sai por um motivo — e você vê qual.</h2>
+      <p class="sub">As regras rodam em ordem. O funil mostra quantos saíram em cada etapa e a aba Removidos guarda o motivo de cada um.</p>
+    </div>
+    <div class="funnel reveal" id="funnel"></div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="reveal">
+      <div class="kicker">Cinco etapas</div>
+      <h2>Da pasta das bases ao Excel por digitador.</h2>
+    </div>
+    <div class="steps">
+      <div class="stepc reveal">
+        <div class="txt"><div class="num">1</div><h3>Peneira de clientes</h3><p>Aponte a pasta: o app reconhece cada relatório pelo número da rotina e lê <span class="mono">.xls</span> e <span class="mono">.xlsx</span>.</p>
+          <ul><li>322 Total − 322 Rb (já atendidos)</li><li>302 coluna O = Sim → bloqueado</li><li>1219 → duplicata vencida</li><li>query_pag → plano ≠ 0 sai, plano 0 fica</li></ul></div>
+        <div class="shot"><img src="img/etapa1-peneira.png" alt="Etapa 1 — peneira" loading="lazy"></div>
+      </div>
+      <div class="stepc reveal">
+        <div class="txt"><div class="num">2</div><h3>Produtos e metas</h3><p>Digite o código ou parte do nome. O preço vem sozinho da 364 — a última coluna com número.</p>
+          <ul><li>Meta, categoria e unidades por pedido</li><li>Gráfico da cascata com as fases</li><li>Alerta se faltar cliente para a meta</li></ul></div>
+        <div class="shot"><img src="img/etapa2-cascata.png" alt="Etapa 2 — produtos e cascata" loading="lazy"></div>
+      </div>
+      <div class="stepc reveal">
+        <div class="txt"><div class="num">3</div><h3>Vendedores</h3><p>Cruza com a Tabela B (3315). Cliente em dois vendedores fica com quem atende o fornecedor.</p>
+          <ul><li>Quantos clientes aptos cada RCA tem</li><li>Quantos já estão no plano</li><li>Regra opcional: só “Atende Reckitt = S”</li></ul></div>
+        <div class="shot"><img src="img/etapa3-vendedores.png" alt="Etapa 3 — vendedores" loading="lazy"></div>
+      </div>
+      <div class="stepc reveal">
+        <div class="txt"><div class="num">4</div><h3>Ramos e divisão</h3><p>Escolha os ramos que recebem, quantas pessoas digitam e quem tem prioridade.</p>
+          <ul><li>Quem mais comprou, quem menos comprou ou rodízio</li><li>Metas conferidas em tempo real</li></ul></div>
+        <div class="shot"><img src="img/etapa4-ramos.png" alt="Etapa 4 — ramos" loading="lazy"></div>
+      </div>
+      <div class="stepc reveal">
+        <div class="txt"><div class="num">5</div><h3>Plano final</h3><p>Uma lista por digitador, balanceada, com os pedidos de cada vendedor sempre juntos. Um clique exporta tudo.</p>
+          <ul><li>Plano completo com resumo, aptos e removidos</li><li>Um arquivo por digitador, com coluna “Digitado”</li></ul></div>
+        <div class="shot"><img src="img/etapa5-plano.png" alt="Etapa 5 — plano final" loading="lazy"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="simulador">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="kicker">Simulador</div>
+      <h2>Brinque com o modo cascata.</h2>
+      <p class="sub">Cada produto entra em todos os pedidos até bater a sua meta; aí sai, e os outros seguem. Mude as metas e veja as fases se formarem — é a mesma conta do app.</p>
+    </div>
+    <div class="sim reveal">
+      <div class="panel">
+        <div class="hd"><span>Produto</span><span>Meta</span><span>Por ped.</span><span></span></div>
+        <div id="prods"></div>
+        <button class="add" id="add">+ adicionar produto</button>
+      </div>
+      <div class="panel chart">
+        <div class="stats">
+          <div class="stat"><b id="sPed">0</b><span>pedidos (= clientes)</span></div>
+          <div class="stat"><b id="sFas" style="color:var(--b)">0</b><span>fases</span></div>
+          <div class="stat"><b id="sUn" style="color:var(--c)">0</b><span>unidades enviadas</span></div>
+        </div>
+        <div id="lanes"></div>
+        <div class="phases" id="phases"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split">
+    <div class="reveal">
+      <div class="kicker">A divisão</div>
+      <h2>Vendedor nunca é dividido.</h2>
+      <p class="sub">Os vendedores entram do maior para o menor, sempre na lista mais leve. O resultado são listas com carga parecida e cada carteira inteira nas mãos de uma pessoa só.</p>
+      <div class="cta"><button class="btn sec" id="reshuffle" style="cursor:pointer">↻ Sortear outra equipe</button></div>
+    </div>
+    <div class="lists reveal" id="lists"></div>
+  </div>
+</section>
+
+<section id="temas">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="kicker">Temas</div>
+      <h2>Seis jeitos de olhar para a mesma planilha.</h2>
+    </div>
+    <div class="themes reveal">
+      <div class="tbtns" id="tbtns"></div>
+      <div class="shot"><img id="timg" src="img/etapa5-plano.png" alt="Tema do Cascata"></div>
+    </div>
+  </div>
+</section>
+
+<section id="dentro">
+  <div class="wrap">
+    <div class="reveal">
+      <div class="kicker">Por dentro</div>
+      <h2>Rust do começo ao fim.</h2>
+      <p class="sub">Interface nativa em modo imediato, leitura e escrita de Excel sem Office instalado e um executável único. As regras de negócio vivem separadas da interface e têm testes.</p>
+    </div>
+    <div class="stack reveal">
+      <div class="card"><div class="ico">🦀</div><h3>egui / eframe</h3><p>UI nativa desenhada a cada quadro, DirectX 12 via wgpu com OpenGL de reserva.</p></div>
+      <div class="card"><div class="ico" style="background:#38bdf818;color:var(--b)">▦</div><h3>calamine</h3><p>Lê .xls e .xlsx exportados pelo ERP, inclusive os “tortos”.</p></div>
+      <div class="card"><div class="ico" style="background:#a78bfa18;color:var(--c)">✎</div><h3>rust_xlsxwriter</h3><p>Gera o Excel final formatado, com abas, filtros e painéis congelados.</p></div>
+      <div class="card"><div class="ico" style="background:#f472b618;color:var(--d)">⇩</div><h3>NSIS</h3><p>Instalador e desinstalador em português, sem pedir administrador.</p></div>
+    </div>
+<pre class="code"><span class="c">// o coração do modo cascata (src/core/plano.rs)</span>
+<span class="k">for</span> cliente <span class="k">in</span> clientes {
+    <span class="k">if</span> faltando.iter().all(|f| *f == 0) { <span class="k">break</span>; }      <span class="c">// todas as metas batidas</span>
+    <span class="k">for</span> (k, item) <span class="k">in</span> itens.iter().enumerate() {
+        <span class="k">if</span> faltando[k] == 0 { <span class="k">continue</span>; }                   <span class="c">// esse já bateu: sai da cascata</span>
+        <span class="k">let</span> q = item.qtd_por_pedido.min(faltando[k]);
+        faltando[k] -= q;
+        linhas.push((k, q));
+    }
+}</pre>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="dl reveal">
+      <div class="kicker">Download</div>
+      <h2>Pronto para a próxima meta?</h2>
+      <p class="sub" style="margin:0 auto">Instalador para Windows 10 e 11, ou versão portátil. Abra o atalho “Cascata (demonstração)” para testar com dados fictícios.</p>
+      <div class="cta">
+        <a class="btn pri" href="https://github.com/fishman2004/cascata/releases/latest">⬇ Baixar instalador</a>
+        <a class="btn sec" href="https://github.com/fishman2004/cascata">Ver o código</a>
+      </div>
+      <small>Gratuito e de código aberto · licença MIT</small>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>Cascata · feito por <a href="https://github.com/fishman2004" style="color:var(--tx)">Kayo Ibiapino</a></span>
+    <span class="mono">Rust · egui · calamine · rust_xlsxwriter · NSIS</span>
+  </div>
+</footer>
+
+<script>
+const CORES=['#2dd4bf','#38bdf8','#a78bfa','#f472b6','#fbbf24','#4ade80'];
+const fmt=n=>n.toLocaleString('pt-BR');
+
+/* hero: degraus */
+(function(){
+  const f=document.getElementById('falls');
+  const steps=[['Vanish + Veja + Harpic','1–120',8,10,52],['Vanish + Veja','121–158',22,26,56],['Veja','159–400',36,42,58],['metas batidas','✓',50,58,40]];
+  steps.forEach((s,i)=>{
+    const d=document.createElement('div');d.className='step';
+    d.style.cssText=`left:${s[2]}%;top:${s[3]}%;width:${s[4]}%;background:${['#2dd4bf','#34c9d6','#36c1ea','#38bdf8'][i]};animation-delay:${.2+i*.25}s`;
+    d.innerHTML=`${s[0]}<small>${s[1]}</small>`;f.appendChild(d);
+    if(i<3){const g=document.createElement('div');g.className='drop';g.style.cssText=`left:${s[2]+s[4]-6}%;top:${s[3]+13}%;height:${10}%;animation-delay:${1+i*.35}s`;f.appendChild(g);}
+  });
+})();
+
+/* funil */
+(function(){
+  // números do modo demonstração (dados fictícios)
+  const total=1400,passos=[['Já atendido com o fornecedor (322 Rb)',431],['Bloqueado no cadastro (302, coluna O)',56],['Duplicata vencida (1219)',26],['Plano de pagamento (query_pag)',159]];
+  const el=document.getElementById('funnel');let rest=total;
+  const rows=[['Clientes atendidos no mês',0,total,'#38bdf8','']];
+  passos.forEach(p=>{rest-=p[1];rows.push([p[0],rest,p[1],'#f87171cc','−'])});
+  rows.push(['Aptos para bonificação',0,rest,'#4ade80','']);
+  rows.forEach((r,i)=>{
+    const d=document.createElement('div');d.className='frow'+(i==rows.length-1?' last':'');
+    d.innerHTML=`<span>${r[0]}</span><div class="bar"><b style="background:${r[3]}" data-l="${r[1]/total*100}" data-w="${Math.max(r[2]/total*100,r[2]?0.6:0)}"></b></div><span class="n">${r[4]}${fmt(r[2])}</span>`;
+    el.appendChild(d);
+  });
+  new IntersectionObserver((es,o)=>{es.forEach(e=>{if(e.isIntersecting){el.querySelectorAll('b').forEach((b,i)=>setTimeout(()=>{b.style.left=b.dataset.l+'%';b.style.width=b.dataset.w+'%'},i*140));o.disconnect()}})},{threshold:.3}).observe(el);
+})();
+
+/* simulador */
+(function(){
+  let prods=[{n:'Vanish pó 400g',m:158,q:1},{n:'Veja multiuso 500ml',m:400,q:1},{n:'Harpic aroma 20g',m:240,q:2}];
+  const box=document.getElementById('prods'),lanes=document.getElementById('lanes'),ph=document.getElementById('phases');
+  function draw(){
+    box.innerHTML='';
+    prods.forEach((p,i)=>{
+      const r=document.createElement('div');r.className='prod';
+      r.innerHTML=`<input value="${p.n}" aria-label="Produto"><input type="number" min="1" value="${p.m}" aria-label="Meta"><input type="number" min="1" value="${p.q}" aria-label="Unidades por pedido"><button class="x" title="remover">×</button>`;
+      const [a,b,c,x]=r.children;
+      a.oninput=e=>{p.n=e.target.value;calc()};
+      b.oninput=e=>{p.m=Math.max(0,+e.target.value||0);calc()};
+      c.oninput=e=>{p.q=Math.max(1,+e.target.value||1);calc()};
+      x.onclick=()=>{prods.splice(i,1);draw()};
+      box.appendChild(r);
+    });
+    calc();
+  }
+  function calc(){
+    const need=prods.map(p=>Math.ceil(p.m/Math.max(1,p.q)));
+    const tot=Math.max(1,...need,0);
+    lanes.innerHTML='';
+    prods.forEach((p,i)=>{
+      const l=document.createElement('div');l.className='lane';
+      const w=need[i]/tot*100;
+      l.innerHTML=`<span class="nm" style="color:${CORES[i%6]}">● ${p.n||'produto'}</span><div class="tr"><div class="fill" style="width:0;background:${CORES[i%6]}">${w>28?fmt(need[i])+' pedidos':''}</div></div>`;
+      lanes.appendChild(l);requestAnimationFrame(()=>l.querySelector('.fill').style.width=w+'%');
+    });
+    const cortes=[...new Set(need.filter(n=>n>0))].sort((a,b)=>a-b);
+    ph.innerHTML='';let ini=1;
+    cortes.forEach((c,k)=>{
+      const at=prods.filter((p,i)=>need[i]>=c).map(p=>`${p.n||'produto'} ×${p.q}`);
+      const d=document.createElement('div');d.className='ph';
+      d.innerHTML=`<span class="tag">Fase ${k+1}</span><span class="rng">pedidos ${fmt(ini)}–${fmt(c)}</span><span style="color:var(--mute)">→ ${at.join(' + ')}</span>`;
+      ph.appendChild(d);ini=c+1;
+    });
+    document.getElementById('sPed').textContent=fmt(cortes.length?cortes[cortes.length-1]:0);
+    document.getElementById('sFas').textContent=cortes.length;
+    document.getElementById('sUn').textContent=fmt(prods.reduce((s,p)=>s+p.m,0));
+  }
+  document.getElementById('add').onclick=()=>{prods.push({n:'Novo produto',m:100,q:1});draw()};
+  draw();
+})();
+
+/* divisão LPT */
+(function(){
+  const nomes=['Ana','Bruno','Carla','Diego','Edna','Fábio','Gil','Hugo','Iara','Júlia','Leo','Mara'];
+  const el=document.getElementById('lists');
+  function run(){
+    const vend=nomes.map((n,i)=>({n,q:6+Math.floor(Math.random()*34),c:CORES[i%6]})).sort((a,b)=>b.q-a.q);
+    const L=[{v:[],t:0},{v:[],t:0},{v:[],t:0}];
+    vend.forEach(v=>{const m=L.reduce((a,b)=>b.t<a.t?b:a);m.v.push(v);m.t+=v.q});
+    el.innerHTML=L.map((l,i)=>`<div class="lst"><h4>Digitador ${i+1}<span>${l.t}</span></h4>${l.v.map(v=>`<div class="chip" style="background:${v.c}">RCA ${v.n}<span>${v.q}</span></div>`).join('')}</div>`).join('');
+  }
+  document.getElementById('reshuffle').onclick=run;run();
+})();
+
+/* temas */
+(function(){
+  const t=[['Cascata','#2dd4bf','img/etapa5-plano.png'],['Claro','#0e7490','img/tema-1.png'],['Meia-noite','#818cf8','img/tema-2.png'],['Floresta','#86efac','img/tema-3.png'],['Areia','#b45309','img/tema-4.png'],['Neon','#f0abfc','img/tema-5.png']];
+  const b=document.getElementById('tbtns'),img=document.getElementById('timg');
+  t.forEach((x,i)=>{const e=document.createElement('button');e.innerHTML=`<i style="background:${x[1]}"></i>${x[0]}`;if(!i)e.className='on';e.onclick=()=>{b.querySelectorAll('button').forEach(z=>z.className='');e.className='on';img.src=x[2]};b.appendChild(e)});
+})();
+
+/* revelar ao rolar */
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('vis');io.unobserve(e.target)}}),{threshold:.12});
+document.querySelectorAll('.reveal').forEach(e=>io.observe(e));
+</script>
+</body>
+</html>

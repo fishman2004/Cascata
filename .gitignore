@@ -1,0 +1,6 @@
+/target
+/dist
+*.xls
+*.xlsx
+!docs/**/*.xlsx
+Cascata-Setup-*.exe
