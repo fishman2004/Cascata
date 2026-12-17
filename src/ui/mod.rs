@@ -1,5 +1,6 @@
 //! Interface do Cascata (egui/eframe).
 
+mod automacao;
 mod etapas;
 pub mod tema;
 mod widgets;
@@ -30,6 +31,7 @@ pub struct Config {
     pub prioridade: Prioridade,
     pub ramos_fora: Vec<String>,
     pub pasta_saida: String,
+    pub auto: automacao::ConfigAuto,
 }
 
 impl Default for Config {
@@ -45,6 +47,7 @@ impl Default for Config {
             prioridade: Prioridade::MaiorCompra,
             ramos_fora: vec![],
             pasta_saida: String::new(),
+            auto: automacao::ConfigAuto::default(),
         }
     }
 }
@@ -100,12 +103,14 @@ pub enum Etapa {
     Vendedores,
     Ramos,
     Plano,
+    /// Ferramenta opcional, fora do fluxo de 5 etapas.
+    Automacao,
 }
 
 impl Etapa {
     const TODAS: [Etapa; 5] = [Etapa::Bases, Etapa::Produtos, Etapa::Vendedores, Etapa::Ramos, Etapa::Plano];
     fn indice(&self) -> usize {
-        Self::TODAS.iter().position(|e| e == self).unwrap()
+        Self::TODAS.iter().position(|e| e == self).unwrap_or(Self::TODAS.len())
     }
     fn titulo(&self) -> &'static str {
         match self {
@@ -114,6 +119,7 @@ impl Etapa {
             Etapa::Vendedores => "Vendedores",
             Etapa::Ramos => "Ramos e divisão",
             Etapa::Plano => "Plano final",
+            Etapa::Automacao => "Digitação automática",
         }
     }
     fn subtitulo(&self) -> &'static str {
@@ -123,6 +129,7 @@ impl Etapa {
             Etapa::Vendedores => "Quem é o vendedor de cada cliente (3315)",
             Etapa::Ramos => "Escolha os ramos e quantas pessoas vão digitar",
             Etapa::Plano => "As listas prontas, uma por digitador — vendedor nunca é dividido",
+            Etapa::Automacao => "O Cascata clica e digita no WinThor por você — pedidos (316) e metas (399)",
         }
     }
 }
@@ -178,6 +185,7 @@ pub struct CascataApp {
     pub mostrar_colunas: bool,
     pub mostrar_sobre: bool,
     tema_aplicado: Option<usize>,
+    pub auto: automacao::EstadoAuto,
 }
 
 impl CascataApp {
@@ -215,6 +223,7 @@ impl CascataApp {
             mostrar_colunas: false,
             mostrar_sobre: false,
             tema_aplicado: None,
+            auto: automacao::EstadoAuto::default(),
         };
         app.procurar_bases();
         app
@@ -225,6 +234,8 @@ impl CascataApp {
         self.recalcular();
         if let Some(e) = Etapa::TODAS.get(n.saturating_sub(1)) {
             self.etapa = *e;
+        } else if n == 6 {
+            self.etapa = Etapa::Automacao;
         }
     }
 
@@ -364,6 +375,7 @@ impl CascataApp {
             Etapa::Produtos | Etapa::Vendedores => self.peneira.is_some(),
             Etapa::Ramos => self.peneira.is_some() && !self.cfg.itens.is_empty(),
             Etapa::Plano => self.peneira.is_some() && !self.cfg.itens.is_empty() && !self.calculo.plano.pedidos.is_empty(),
+            Etapa::Automacao => true,
         }
     }
 }
@@ -395,6 +407,7 @@ impl eframe::App for CascataApp {
             }
         }
         self.recalcular();
+        self.processar_automacao(&ctx);
         let p = self.p();
 
         egui::Panel::left("menu")
@@ -430,11 +443,15 @@ impl eframe::App for CascataApp {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(
-                            RichText::new(format!("ETAPA {} DE 5", self.etapa.indice() + 1))
-                                .size(11.5)
-                                .strong()
-                                .color(p.acento)
-                                .extra_letter_spacing(1.5),
+                            RichText::new(if self.etapa == Etapa::Automacao {
+                                "FERRAMENTA OPCIONAL".to_string()
+                            } else {
+                                format!("ETAPA {} DE 5", self.etapa.indice() + 1)
+                            })
+                            .size(11.5)
+                            .strong()
+                            .color(p.acento)
+                            .extra_letter_spacing(1.5),
                         );
                         ui.label(widgets::forte(self.etapa.titulo(), 26.0));
                         ui.label(RichText::new(self.etapa.subtitulo()).color(p.fraco));
@@ -462,6 +479,7 @@ impl eframe::App for CascataApp {
                             Etapa::Vendedores => self.etapa_vendedores(ui),
                             Etapa::Ramos => self.etapa_ramos(ui),
                             Etapa::Plano => self.etapa_plano(ui),
+                            Etapa::Automacao => self.etapa_automacao(ui),
                         }
                         ui.add_space(20.0);
                     });
@@ -489,7 +507,7 @@ impl CascataApp {
         for e in Etapa::TODAS {
             let ativo = e == self.etapa;
             let liberada = self.etapa_liberada(e);
-            let feito = e.indice() < self.etapa.indice() && liberada;
+            let feito = e.indice() < self.etapa.indice() && liberada && self.etapa != Etapa::Automacao;
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), egui::Sense::click());
             let resp = resp.on_hover_cursor(if liberada {
                 egui::CursorIcon::PointingHand
@@ -531,6 +549,48 @@ impl CascataApp {
             );
             if resp.clicked() && liberada {
                 self.etapa = e;
+            }
+        }
+
+        ui.add_space(14.0);
+        widgets::titulo_secao(ui, &p, "Extras");
+        ui.add_space(4.0);
+        {
+            let ativo = self.etapa == Etapa::Automacao;
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), egui::Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let pt = ui.painter();
+            if ativo {
+                pt.rect_filled(rect, CornerRadius::same(10), tema::mistura(p.painel, p.acento2, 0.16));
+                pt.rect_filled(
+                    egui::Rect::from_min_size(rect.min + vec2(0.0, 10.0), vec2(3.0, 24.0)),
+                    CornerRadius::same(2),
+                    p.acento2,
+                );
+            } else if resp.hovered() {
+                pt.rect_filled(rect, CornerRadius::same(10), p.cartao);
+            }
+            let centro = egui::pos2(rect.left() + 24.0, rect.center().y);
+            pt.circle_filled(centro, 13.0, if ativo { p.acento2 } else { p.cartao_alto });
+            pt.text(
+                centro,
+                egui::Align2::CENTER_CENTER,
+                "⌨",
+                egui::FontId::proportional(13.0),
+                if ativo { p.sobre_acento } else { p.fraco },
+            );
+            pt.text(
+                egui::pos2(rect.left() + 46.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Digitação automática",
+                egui::FontId::proportional(14.5),
+                p.texto,
+            );
+            if self.auto.rodando.is_some() {
+                pt.circle_filled(egui::pos2(rect.right() - 14.0, rect.center().y), 4.5, p.ok);
+            }
+            if resp.clicked() {
+                self.etapa = Etapa::Automacao;
             }
         }
 

@@ -6,6 +6,42 @@ use crate::core::{self, bases, divisao, peneira, plano, ItemMeta};
 use std::path::PathBuf;
 
 pub fn rodar(args: &[String]) -> Result<(), String> {
+    // cascata --cli --simular-316 <planilha> | --simular-399 <planilha>
+    if let Some(i) = args.iter().position(|a| a == "--simular-316" || a == "--simular-399") {
+        use crate::core::automacao::{self as au, fontes};
+        let arq = PathBuf::from(args.get(i + 1).ok_or("informe a planilha")?);
+        let (lote, mut r) = if args[i] == "--simular-316" {
+            let mut l = fontes::planilha_316(&arq)?;
+            l.globais.insert("tv".into(), "1".into());
+            l.globais.insert("plano".into(), "".into());
+            (l, au::roteiro_316())
+        } else {
+            (fontes::planilha_399(&arq)?, au::roteiro_399())
+        };
+        let itens: usize = lote.grupos.iter().map(|g| g.itens.len()).sum();
+        println!("{} grupos · {} itens · globais {:?}", lote.grupos.len(), itens, lote.globais);
+        for g in lote.grupos.iter().take(2) {
+            println!("  {} {:?} · 1º item {:?}", g.titulo, g.vars, g.itens.first());
+        }
+        println!("tempo estimado: {:.0} min", r.duracao_estimada(&lote, 1.0) / 60.0);
+        r.espera_inicial = 0.0;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let ex = au::Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            controle: Default::default(),
+            eventos: tx,
+        };
+        let mut d = au::entrada::Simulado::new(1920, 1080);
+        ex.rodar(&mut d);
+        for l in d.registro.iter().take(45) {
+            println!("    {l}");
+        }
+        println!("    … {} ações no total", d.registro.len());
+        return Ok(());
+    }
     let demo = args.iter().any(|a| a == "--demo");
     let col = core::Colunas::default();
     let b = if demo {

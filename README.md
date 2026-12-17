@@ -41,7 +41,7 @@ O **Cascata** faz tudo isso em segundos, a partir dos relatórios que o ERP já 
 | **2 · Produtos** | Você digita o código (ou parte do nome) e o **preço vem sozinho da 364** — a última coluna com número. Informa a meta, a categoria e quantas unidades vão por pedido. |
 | **3 · Vendedores** | Cruza com a `3315` (Tabela B). Cliente que aparece em dois vendedores fica com quem tem *Atende Reckitt? = S*. |
 | **4 · Ramos e divisão** | Escolhe os ramos que vão receber, quantas pessoas vão digitar e a prioridade (quem mais comprou, quem menos comprou ou rodízio entre vendedores). |
-| **5 · Plano final** | Uma lista por digitador, balanceada, **com os pedidos de cada vendedor sempre juntos**. Exporta para Excel. |
+| **5 · Plano final** | Uma lista por digitador, balanceada, **com os pedidos de cada vendedor sempre juntos**. Exporta para Excel — ou manda digitar direto no WinThor. |
 
 ### O modo cascata
 
@@ -62,6 +62,20 @@ Os vendedores são distribuídos do maior para o menor, sempre para a lista mais
   <img src="docs/img/etapa1-peneira.png" width="49%" alt="Peneira de clientes">
   <img src="docs/img/etapa5-plano.png" width="49%" alt="Plano final por digitador">
 </p>
+
+## Digitação automática (opcional)
+
+Em **Extras → Digitação automática**, o Cascata digita no WinThor sozinho, clicando e apertando as teclas no seu lugar — o mesmo trabalho que as macros de VBA faziam, agora dentro do app:
+
+| Rotina | O que faz | De onde vêm os dados |
+|---|---|---|
+| **316 · Pedidos de bonificação** | Para cada pedido: cliente → telemarketing → F10 → tipo de venda → plano de pagamento → RCA; para cada produto: código e quantidade; no fim grava (F2), passa pelo aviso de limite de crédito e abre o próximo (F9). | O plano montado no Cascata (todos os pedidos ou a lista de um digitador) ou uma planilha no formato antigo (`cliente, RCA, produto, tipo de venda, plano, quantidade`). |
+| **399 · Metas por fornecedor** | Abre "Por fornecedor", preenche mês e ano, e para cada fornecedor cola o código; para cada RCA cola o RCA, processa e cola venda e positivação previstas. | A mesma planilha da macro (aba `PLAY`). |
+
+- **Pontos da tela** — clique em *Capturar* e deixe o mouse parado sobre o campo por 5 s. Pontos medidos em outra resolução são reescalados sozinhos.
+- **Roteiro editável** — cada passo (clicar, digitar, colar, tecla, esperar) e cada espera pode ser ajustado se o WinThor mudar; o botão *restaurar* volta ao original.
+- **Segurança** — **F12** ou mouse no **canto superior esquerdo** para na hora; **Pause** pausa e continua. Se parar no meio, o app já sugere de qual pedido continuar.
+- **Simular** — mostra a sequência exata de ações dos dois primeiros pedidos sem tocar no mouse.
 
 ## O que sai no Excel
 
@@ -125,6 +139,7 @@ src/
 │   ├── plano.rs     a cascata e a prioridade dos clientes
 │   ├── divisao.rs   balanceamento por vendedor (LPT)
 │   ├── exportar.rs  Excel final
+│   ├── automacao/   digitação automática: roteiros, mouse/teclado (SendInput) e fontes de dados
 │   └── demo.rs      dados fictícios do modo demonstração
 ├── ui/              telas, temas e widgets desenhados à mão
 └── cli.rs           modo linha de comando

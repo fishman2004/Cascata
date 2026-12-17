@@ -3,6 +3,7 @@
 //!
 //! Nada aqui depende da interface — dá para testar tudo pela linha de comando.
 
+pub mod automacao;
 pub mod bases;
 pub mod demo;
 pub mod divisao;

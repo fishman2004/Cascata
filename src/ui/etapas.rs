@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 // Diálogos do Windows
 
 #[cfg(windows)]
-fn escolher_pasta(inicial: &str) -> Option<PathBuf> {
+pub(super) fn escolher_pasta(inicial: &str) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new();
     if Path::new(inicial).is_dir() {
         d = d.set_directory(inicial);
@@ -21,12 +21,12 @@ fn escolher_pasta(inicial: &str) -> Option<PathBuf> {
     d.pick_folder()
 }
 #[cfg(not(windows))]
-fn escolher_pasta(_inicial: &str) -> Option<PathBuf> {
+pub(super) fn escolher_pasta(_inicial: &str) -> Option<PathBuf> {
     None
 }
 
 #[cfg(windows)]
-fn escolher_arquivo(inicial: &str) -> Option<PathBuf> {
+pub(super) fn escolher_arquivo(inicial: &str) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new().add_filter("Excel", &["xls", "xlsx", "xlsm"]);
     if Path::new(inicial).is_dir() {
         d = d.set_directory(inicial);
@@ -34,7 +34,7 @@ fn escolher_arquivo(inicial: &str) -> Option<PathBuf> {
     d.pick_file()
 }
 #[cfg(not(windows))]
-fn escolher_arquivo(_inicial: &str) -> Option<PathBuf> {
+pub(super) fn escolher_arquivo(_inicial: &str) -> Option<PathBuf> {
     None
 }
 
@@ -1005,6 +1005,15 @@ impl CascataApp {
                     if ui.button("Abrir pasta exportada").clicked() {
                         abrir_no_explorer(&d);
                     }
+                }
+                if ui
+                    .button("⌨  Digitar no WinThor automaticamente")
+                    .on_hover_text("Abre a digitação automática (rotina 316) com este plano")
+                    .clicked()
+                {
+                    self.cfg.auto.fonte_316 = super::automacao::Fonte316::Plano;
+                    self.auto.rotina = super::automacao::Rotina::R316;
+                    self.etapa = super::Etapa::Automacao;
                 }
             });
             ui.label(

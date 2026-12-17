@@ -1,0 +1,983 @@
+//! Tela da digitação automática (WinThor 316 e 399).
+
+use super::etapas::escolher_arquivo;
+use super::widgets::{self, cartao, titulo_secao};
+use super::CascataApp;
+use crate::core::automacao::{self as au, entrada, fontes, Acao, Bloco, Controle, Evento, Lote, Passo, Roteiro};
+use crate::core::milhar;
+use egui::{vec2, Align, Color32, Layout, RichText, Ui};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum Rotina {
+    #[default]
+    R316,
+    R399,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum Fonte316 {
+    #[default]
+    Plano,
+    Planilha,
+}
+
+/// O que fica salvo: roteiros, pontos e preferências.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConfigAuto {
+    pub r316: Roteiro,
+    pub r399: Roteiro,
+    pub tv: String,
+    pub plano_pag: String,
+    pub rca_fixo_ativo: bool,
+    pub rca_fixo: String,
+    pub velocidade: f32,
+    pub fonte_316: Fonte316,
+}
+
+impl Default for ConfigAuto {
+    fn default() -> Self {
+        Self {
+            r316: au::roteiro_316(),
+            r399: au::roteiro_399(),
+            tv: "1".into(),
+            plano_pag: "A VISTA PEDIDO RECKIT".into(),
+            rca_fixo_ativo: false,
+            rca_fixo: "60".into(),
+            velocidade: 1.0,
+            fonte_316: Fonte316::Plano,
+        }
+    }
+}
+
+pub struct Rodando {
+    pub rotina: Rotina,
+    rx: Receiver<Evento>,
+    controle: Arc<Controle>,
+    pub inicio: usize,
+    pub total: usize,
+    pub atual: Option<(usize, String)>,
+    pub concluidos: usize,
+    pub contagem: u32,
+    pub pausado: bool,
+    pub passos: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct EstadoAuto {
+    pub rotina: Rotina,
+    /// Digitador escolhido (None = todos os pedidos do plano).
+    pub lista: Option<usize>,
+    pub planilha_316: Option<(PathBuf, Lote)>,
+    pub planilha_399: Option<(PathBuf, Lote)>,
+    pub mes: String,
+    pub ano: String,
+    /// Começar do grupo nº (base 1).
+    pub inicio_316: usize,
+    pub inicio_399: usize,
+    /// (rotina, índice do ponto, instante do início da contagem)
+    pub captura: Option<(Rotina, usize, f64)>,
+    pub rodando: Option<Rodando>,
+    pub simulacao: Vec<String>,
+    pub resultado: Option<(bool, String)>,
+    pub erro: Option<String>,
+}
+
+const SEGUNDOS_CAPTURA: f64 = 5.0;
+
+fn vars_disponiveis(r: Rotina) -> &'static str {
+    match r {
+        Rotina::R316 => "{cliente} {rca} {tv} {plano} {produto} {qtd} {preco} {pedido} {cliente_nome} {vendedor} {produto_nome}",
+        Rotina::R399 => "{mes} {ano} {fornecedor} {fornecedor_nome} {rca} {rca_nome} {venda} {positivacao}",
+    }
+}
+
+fn duracao(seg: f32) -> String {
+    let s = seg.round() as i64;
+    if s >= 3600 {
+        format!("{} h {:02} min", s / 3600, (s % 3600) / 60)
+    } else if s >= 60 {
+        format!("{} min", (s + 30) / 60)
+    } else {
+        format!("{s} s")
+    }
+}
+
+impl CascataApp {
+    fn roteiro(&self, r: Rotina) -> &Roteiro {
+        match r {
+            Rotina::R316 => &self.cfg.auto.r316,
+            Rotina::R399 => &self.cfg.auto.r399,
+        }
+    }
+    fn roteiro_mut(&mut self, r: Rotina) -> &mut Roteiro {
+        match r {
+            Rotina::R316 => &mut self.cfg.auto.r316,
+            Rotina::R399 => &mut self.cfg.auto.r399,
+        }
+    }
+
+    /// Monta o lote da rotina com as escolhas atuais.
+    fn lote(&self, r: Rotina) -> Option<Lote> {
+        let a = &self.cfg.auto;
+        match r {
+            Rotina::R316 => {
+                let mut lote = match a.fonte_316 {
+                    Fonte316::Plano => {
+                        if self.calculo.plano.pedidos.is_empty() {
+                            return None;
+                        }
+                        let fixo = if a.rca_fixo_ativo { Some(a.rca_fixo.trim()) } else { None };
+                        fontes::do_plano(
+                            &self.calculo.plano,
+                            &self.calculo.listas,
+                            &self.cfg.itens,
+                            self.auto.lista,
+                            fixo,
+                        )
+                    }
+                    Fonte316::Planilha => self.auto.planilha_316.as_ref()?.1.clone(),
+                };
+                lote.globais.insert("tv".into(), a.tv.trim().to_string());
+                lote.globais.insert("plano".into(), a.plano_pag.trim().to_string());
+                if a.fonte_316 == Fonte316::Planilha && a.rca_fixo_ativo {
+                    for g in &mut lote.grupos {
+                        g.vars.insert("rca".into(), a.rca_fixo.trim().to_string());
+                    }
+                }
+                Some(lote)
+            }
+            Rotina::R399 => {
+                let mut lote = self.auto.planilha_399.as_ref()?.1.clone();
+                if !self.auto.mes.trim().is_empty() {
+                    lote.globais.insert("mes".into(), self.auto.mes.trim().to_uppercase());
+                }
+                if !self.auto.ano.trim().is_empty() {
+                    lote.globais.insert("ano".into(), self.auto.ano.trim().to_string());
+                }
+                Some(lote)
+            }
+        }
+    }
+
+    /// Chamado todo quadro: eventos da execução e contagem de captura.
+    pub(super) fn processar_automacao(&mut self, ctx: &egui::Context) {
+        // captura de ponto
+        if let Some((r, i, t0)) = self.auto.captura {
+            let agora = ctx.input(|x| x.time);
+            if agora - t0 >= SEGUNDOS_CAPTURA {
+                self.auto.captura = None;
+                match entrada::posicao_mouse() {
+                    Some((x, y)) => {
+                        let (w, h) = entrada::tela_atual();
+                        if let Some(pt) = self.roteiro_mut(r).pontos.get_mut(i) {
+                            pt.x = x;
+                            pt.y = y;
+                            pt.ref_largura = w;
+                            pt.ref_altura = h;
+                            let nome = pt.nome.clone();
+                            self.notificar(format!("Ponto \"{nome}\" capturado em ({x}, {y})"));
+                        }
+                    }
+                    None => self.notificar("A captura do mouse só funciona no Windows"),
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
+        // execução
+        let Some(run) = &mut self.auto.rodando else { return };
+        let mut fim: Option<(bool, String)> = None;
+        for ev in run.rx.try_iter() {
+            match ev {
+                Evento::Contagem(s) => run.contagem = s,
+                Evento::Grupo { indice, total, titulo } => {
+                    run.atual = Some((indice, titulo));
+                    run.total = total;
+                }
+                Evento::GrupoConcluido => run.concluidos += 1,
+                Evento::Passo(t) => {
+                    run.passos.push(t);
+                    if run.passos.len() > 200 {
+                        run.passos.drain(0..50);
+                    }
+                }
+                Evento::Pausado(p) => run.pausado = p,
+                Evento::Fim { concluidos } => fim = Some((true, format!("Pronto! {} digitado(s).", milhar(concluidos)))),
+                Evento::Parado { motivo, concluidos } => {
+                    let prox = run.inicio + concluidos + 1;
+                    fim = Some((
+                        false,
+                        format!(
+                            "Digitação interrompida: {motivo}. {} concluído(s) — para continuar, comece do nº {prox}.",
+                            milhar(concluidos)
+                        ),
+                    ))
+                }
+            }
+        }
+        if let Some((ok, msg)) = fim {
+            let run = self.auto.rodando.take().unwrap();
+            if !ok {
+                let prox = run.inicio + run.concluidos + 1;
+                match run.rotina {
+                    Rotina::R316 => self.auto.inicio_316 = prox,
+                    Rotina::R399 => self.auto.inicio_399 = prox,
+                }
+            } else {
+                match run.rotina {
+                    Rotina::R316 => self.auto.inicio_316 = 1,
+                    Rotina::R399 => self.auto.inicio_399 = 1,
+                }
+            }
+            self.auto.resultado = Some((ok, msg.clone()));
+            self.notificar(msg);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+    }
+
+    fn iniciar(&mut self, ctx: &egui::Context, r: Rotina) {
+        let Some(lote) = self.lote(r) else { return };
+        let inicio = match r {
+            Rotina::R316 => self.auto.inicio_316,
+            Rotina::R399 => self.auto.inicio_399,
+        }
+        .max(1)
+            - 1;
+        let roteiro = self.roteiro(r).clone();
+        let velocidade = self.cfg.auto.velocidade;
+        let controle = Arc::new(Controle::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let c2 = controle.clone();
+        let ctx2 = ctx.clone();
+        let total = lote.grupos.len();
+        std::thread::spawn(move || {
+            let ex = au::Execucao {
+                roteiro: &roteiro,
+                lote: &lote,
+                inicio,
+                velocidade,
+                controle: c2,
+                eventos: tx,
+            };
+            #[cfg(windows)]
+            let mut d = entrada::Windows::new();
+            #[cfg(not(windows))]
+            let mut d = entrada::Simulado::new(1920, 1080);
+            ex.rodar(&mut d);
+            ctx2.request_repaint();
+        });
+        self.auto.resultado = None;
+        self.auto.rodando = Some(Rodando {
+            rotina: r,
+            rx,
+            controle,
+            inicio,
+            total,
+            atual: None,
+            concluidos: 0,
+            contagem: 0,
+            pausado: false,
+            passos: vec![],
+        });
+        // sai da frente para o WinThor aparecer
+        if cfg!(windows) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    fn simular(&mut self, r: Rotina) {
+        let Some(lote) = self.lote(r) else { return };
+        let mut roteiro = self.roteiro(r).clone();
+        roteiro.espera_inicial = 0.0;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let ex = au::Execucao {
+            roteiro: &roteiro,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let (w, h) = entrada::tela_atual();
+        let mut d = entrada::Simulado::new(w, h);
+        // simula só os 2 primeiros grupos — o suficiente para conferir
+        let mut curto = lote.clone();
+        curto.grupos.truncate(2);
+        let ex = au::Execucao { lote: &curto, ..ex };
+        ex.rodar(&mut d);
+        self.auto.simulacao = d.registro;
+    }
+
+    // =======================================================================
+
+    pub(super) fn etapa_automacao(&mut self, ui: &mut Ui) {
+        let p = self.p();
+        let ctx = ui.ctx().clone();
+
+        if let Some(run) = &self.auto.rodando {
+            self.painel_rodando(ui, run.rotina);
+            return;
+        }
+
+        ui.horizontal(|ui| {
+            for (r, t) in [
+                (Rotina::R316, "Pedidos de bonificação · rotina 316"),
+                (Rotina::R399, "Metas por fornecedor · rotina 399"),
+            ] {
+                let sel = self.auto.rotina == r;
+                let b = egui::Button::new(widgets::forte(t, 14.0).color(if sel { p.sobre_acento } else { p.texto }))
+                    .fill(if sel { p.acento2 } else { p.cartao_alto })
+                    .corner_radius(egui::CornerRadius::same(9))
+                    .min_size(vec2(0.0, 36.0));
+                if ui.add(b).clicked() {
+                    self.auto.rotina = r;
+                    self.auto.simulacao.clear();
+                }
+            }
+        });
+        ui.add_space(10.0);
+        widgets::aviso(
+            ui,
+            &p,
+            p.aviso,
+            "⚠",
+            "Enquanto roda, o Cascata controla o mouse e o teclado. Para parar na hora: aperte F12 ou leve o mouse ao canto superior esquerdo da tela. A tecla Pause pausa e continua.",
+        );
+        if let Some((ok, msg)) = self.auto.resultado.clone() {
+            ui.add_space(6.0);
+            widgets::aviso(ui, &p, if ok { p.ok } else { p.aviso }, if ok { "✔" } else { "■" }, &msg);
+        }
+        if let Some(e) = self.auto.erro.clone() {
+            ui.add_space(6.0);
+            widgets::aviso(ui, &p, p.erro, "✖", &e);
+        }
+        ui.add_space(10.0);
+
+        let r = self.auto.rotina;
+        match r {
+            Rotina::R316 => self.dados_316(ui),
+            Rotina::R399 => self.dados_399(ui),
+        }
+        ui.add_space(10.0);
+        self.pontos(ui, r);
+        ui.add_space(10.0);
+        self.editor(ui, r);
+        ui.add_space(10.0);
+        self.executar(ui, &ctx, r);
+    }
+
+    fn dados_316(&mut self, ui: &mut Ui) {
+        let p = self.p();
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            titulo_secao(ui, &p, "1 · O que digitar");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.cfg.auto.fonte_316, Fonte316::Plano, "Plano montado no Cascata");
+                ui.radio_value(
+                    &mut self.cfg.auto.fonte_316,
+                    Fonte316::Planilha,
+                    "Planilha no formato da macro antiga",
+                );
+            });
+            ui.add_space(4.0);
+            match self.cfg.auto.fonte_316 {
+                Fonte316::Plano => {
+                    if self.calculo.plano.pedidos.is_empty() {
+                        ui.label(
+                            RichText::new("Ainda não há plano. Faça as etapas 1 a 4 (ou use o Modo demonstração).")
+                                .color(p.aviso),
+                        );
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.label("Lista:");
+                            let txt = match self.auto.lista {
+                                None => format!("Todos os pedidos ({})", milhar(self.calculo.plano.pedidos.len())),
+                                Some(n) => {
+                                    let q = self
+                                        .calculo
+                                        .listas
+                                        .iter()
+                                        .find(|l| l.numero == n)
+                                        .map(|l| l.pedidos())
+                                        .unwrap_or(0);
+                                    format!("Digitador {n} ({} pedidos)", milhar(q))
+                                }
+                            };
+                            egui::ComboBox::from_id_salt("lista_auto")
+                                .width(260.0)
+                                .selected_text(txt)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.auto.lista, None, "Todos os pedidos");
+                                    for l in &self.calculo.listas {
+                                        ui.selectable_value(
+                                            &mut self.auto.lista,
+                                            Some(l.numero),
+                                            format!("Digitador {} ({} pedidos)", l.numero, milhar(l.pedidos())),
+                                        );
+                                    }
+                                });
+                            ui.label(RichText::new("cada pessoa roda a lista dela no próprio PC").color(p.fraco));
+                        });
+                    }
+                }
+                Fonte316::Planilha => {
+                    ui.horizontal(|ui| {
+                        if cfg!(windows) && ui.button("📂  Escolher planilha…").clicked() {
+                            if let Some(f) = escolher_arquivo(&self.cfg.pasta) {
+                                match fontes::planilha_316(&f) {
+                                    Ok(l) => {
+                                        self.auto.planilha_316 = Some((f, l));
+                                        self.auto.erro = None;
+                                    }
+                                    Err(e) => self.auto.erro = Some(e),
+                                }
+                            }
+                        }
+                        match &self.auto.planilha_316 {
+                            Some((f, l)) => {
+                                ui.label(RichText::new(f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()).color(p.acento));
+                                ui.label(RichText::new(format!("· {} pedidos", milhar(l.grupos.len()))).color(p.fraco));
+                            }
+                            None => {
+                                ui.label(RichText::new("A = cliente · B = RCA · C = produto · D = tipo de venda · E = plano de pagamento · F = quantidade").color(p.fraco));
+                            }
+                        }
+                    });
+                }
+            }
+            ui.add_space(6.0);
+            egui::Grid::new("vars316")
+                .num_columns(2)
+                .spacing(vec2(14.0, 8.0))
+                .show(ui, |ui| {
+                    ui.label("Tipo de venda");
+                    ui.add(egui::TextEdit::singleline(&mut self.cfg.auto.tv).desired_width(80.0));
+                    ui.end_row();
+                    ui.label("Plano de pagamento");
+                    ui.add(egui::TextEdit::singleline(&mut self.cfg.auto.plano_pag).desired_width(280.0));
+                    ui.end_row();
+                    ui.label("RCA do pedido");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut self.cfg.auto.rca_fixo_ativo, false, "vendedor de cada cliente");
+                        ui.radio_value(&mut self.cfg.auto.rca_fixo_ativo, true, "sempre o código");
+                        ui.add_enabled(
+                            self.cfg.auto.rca_fixo_ativo,
+                            egui::TextEdit::singleline(&mut self.cfg.auto.rca_fixo).desired_width(70.0),
+                        );
+                    });
+                    ui.end_row();
+                });
+            if self.cfg.auto.fonte_316 == Fonte316::Planilha {
+                ui.label(
+                    RichText::new("Na planilha, tipo de venda, plano e RCA de cada linha têm prioridade sobre estes campos.")
+                        .size(12.5)
+                        .color(p.fraco),
+                );
+            }
+            if let Some(l) = self.lote(Rotina::R316) {
+                ui.add_space(6.0);
+                self.previa(ui, &l, &["Pedido", "Cliente", "RCA", "Itens"], |g| {
+                    let itens: Vec<String> = g
+                        .itens
+                        .iter()
+                        .map(|i| {
+                            format!(
+                                "{} ×{}",
+                                i.get("produto").cloned().unwrap_or_default(),
+                                i.get("qtd").cloned().unwrap_or_default()
+                            )
+                        })
+                        .collect();
+                    vec![
+                        g.vars.get("pedido").cloned().unwrap_or_default(),
+                        g.titulo.clone(),
+                        g.vars.get("rca").cloned().unwrap_or_default(),
+                        itens.join(" · "),
+                    ]
+                });
+            }
+        });
+    }
+
+    fn dados_399(&mut self, ui: &mut Ui) {
+        let p = self.p();
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            titulo_secao(ui, &p, "1 · O que cadastrar");
+            ui.horizontal(|ui| {
+                if cfg!(windows) && ui.button("📂  Escolher planilha (aba PLAY)…").clicked() {
+                    if let Some(f) = escolher_arquivo(&self.cfg.pasta) {
+                        match fontes::planilha_399(&f) {
+                            Ok(l) => {
+                                self.auto.mes = l.globais.get("mes").cloned().unwrap_or_default();
+                                self.auto.ano = l.globais.get("ano").cloned().unwrap_or_default();
+                                self.auto.planilha_399 = Some((f, l));
+                                self.auto.erro = None;
+                            }
+                            Err(e) => self.auto.erro = Some(e),
+                        }
+                    }
+                }
+                match &self.auto.planilha_399 {
+                    Some((f, l)) => {
+                        let rcas: usize = l.grupos.iter().map(|g| g.itens.len()).sum();
+                        ui.label(RichText::new(f.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()).color(p.acento));
+                        ui.label(RichText::new(format!("· {} fornecedores · {} linhas de RCA", l.grupos.len(), milhar(rcas))).color(p.fraco));
+                    }
+                    None => {
+                        ui.label(RichText::new("Mesma planilha da macro: B2 = mês, C2 = ano, linha 4 = fornecedores, a partir da linha 7 os RCAs").color(p.fraco));
+                    }
+                }
+            });
+            if self.auto.planilha_399.is_some() {
+                ui.horizontal(|ui| {
+                    ui.label("Mês (3 letras)");
+                    ui.add(egui::TextEdit::singleline(&mut self.auto.mes).desired_width(60.0));
+                    ui.label("Ano");
+                    ui.add(egui::TextEdit::singleline(&mut self.auto.ano).desired_width(70.0));
+                });
+            }
+            if let Some(l) = self.lote(Rotina::R399) {
+                ui.add_space(6.0);
+                self.previa(ui, &l, &["Fornecedor", "RCAs", "Venda prevista", "Positivação"], |g| {
+                    let venda: i64 = g.itens.iter().filter_map(|i| i.get("venda")?.parse::<i64>().ok()).sum();
+                    let pos: i64 = g.itens.iter().filter_map(|i| i.get("positivacao")?.parse::<i64>().ok()).sum();
+                    vec![
+                        g.titulo.clone(),
+                        g.itens.len().to_string(),
+                        format!("R$ {}", crate::core::brl(venda as f64)),
+                        milhar(pos.max(0) as usize),
+                    ]
+                });
+            }
+        });
+    }
+
+    fn previa(&self, ui: &mut Ui, l: &Lote, cab: &[&str], linha: impl Fn(&au::Grupo) -> Vec<String>) {
+        let p = self.p();
+        egui::CollapsingHeader::new(RichText::new(format!("Prévia ({} grupos)", milhar(l.grupos.len()))).color(p.fraco))
+            .id_salt(("previa", cab[0]))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .id_salt(("prev_scroll", cab[0]))
+                    .show(ui, |ui| {
+                        egui::Grid::new(("prev", cab[0]))
+                            .striped(true)
+                            .num_columns(cab.len())
+                            .spacing(vec2(16.0, 4.0))
+                            .show(ui, |ui| {
+                                for c in cab {
+                                    ui.label(RichText::new(*c).strong().color(p.fraco));
+                                }
+                                ui.end_row();
+                                for g in l.grupos.iter().take(300) {
+                                    for v in linha(g) {
+                                        ui.label(v);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
+    }
+
+    fn pontos(&mut self, ui: &mut Ui, r: Rotina) {
+        let p = self.p();
+        let (w, h) = entrada::tela_atual();
+        let agora = ui.ctx().input(|x| x.time);
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                titulo_secao(ui, &p, "2 · Pontos da tela");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(format!("tela atual: {w} × {h}")).size(12.5).color(p.fraco));
+                });
+            });
+            ui.label(
+                RichText::new(format!(
+                    "Abra o WinThor na tela certa, clique em \"Capturar\" e deixe o mouse parado em cima do campo por {SEGUNDOS_CAPTURA:.0} segundos. Pontos capturados em outra resolução são reescalados sozinhos."
+                ))
+                .size(12.5)
+                .color(p.fraco),
+            );
+            ui.add_space(4.0);
+            let mut capturar = None;
+            let captura = self.auto.captura;
+            egui::Grid::new(("pontos", r as u8))
+                .num_columns(5)
+                .striped(true)
+                .spacing(vec2(14.0, 6.0))
+                .show(ui, |ui| {
+                    for t in ["Ponto", "O que é", "X", "Y", ""] {
+                        ui.label(RichText::new(t).strong().color(p.fraco));
+                    }
+                    ui.end_row();
+                    let rot = self.roteiro_mut(r);
+                    for (i, pt) in rot.pontos.iter_mut().enumerate() {
+                        ui.label(RichText::new(&pt.nome).monospace());
+                        ui.label(&pt.descricao);
+                        ui.add(egui::DragValue::new(&mut pt.x).range(0..=10000));
+                        ui.add(egui::DragValue::new(&mut pt.y).range(0..=10000));
+                        ui.horizontal(|ui| {
+                            match captura {
+                                Some((cr, ci, t0)) if cr == r && ci == i => {
+                                    let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
+                                    ui.label(RichText::new(format!("posicione o mouse… {falta:.0}")).color(p.aviso));
+                                }
+                                _ => {
+                                    if ui.add_enabled(captura.is_none(), egui::Button::new("📍 Capturar")).clicked() {
+                                        capturar = Some(i);
+                                    }
+                                }
+                            }
+                            if pt.ref_largura != w || pt.ref_altura != h {
+                                ui.label(
+                                    RichText::new(format!("medido em {}×{}", pt.ref_largura, pt.ref_altura))
+                                        .size(11.5)
+                                        .color(p.fraco),
+                                );
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+            if let Some(i) = capturar {
+                let t = ui.ctx().input(|x| x.time);
+                self.auto.captura = Some((r, i, t));
+            }
+        });
+    }
+
+    fn editor(&mut self, ui: &mut Ui, r: Rotina) {
+        let p = self.p();
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                titulo_secao(ui, &p, "3 · Roteiro");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("restaurar o roteiro original").clicked() {
+                        let pontos = self.roteiro(r).pontos.clone();
+                        let novo = match r {
+                            Rotina::R316 => au::roteiro_316(),
+                            Rotina::R399 => au::roteiro_399(),
+                        };
+                        *self.roteiro_mut(r) = Roteiro { pontos, ..novo };
+                        self.notificar("Roteiro restaurado (os pontos capturados foram mantidos)");
+                    }
+                });
+            });
+            ui.label(
+                RichText::new(
+                    "Já vem igual à macro de VBA. Só mexa se o WinThor mudar. Variáveis: ".to_string() + vars_disponiveis(r),
+                )
+                .size(12.5)
+                .color(p.fraco),
+            );
+            let nomes_pontos: Vec<String> = self.roteiro(r).pontos.iter().map(|x| x.nome.clone()).collect();
+            for b in [Bloco::Abertura, Bloco::Grupo, Bloco::Item, Bloco::Fechamento] {
+                let rotulo = match (r, b) {
+                    (_, Bloco::Abertura) => "Abertura — uma vez, no começo",
+                    (Rotina::R316, Bloco::Grupo) => "Cabeçalho — para cada pedido (cliente)",
+                    (Rotina::R399, Bloco::Grupo) => "Cabeçalho — para cada fornecedor",
+                    (Rotina::R316, Bloco::Item) => "Item — para cada produto do pedido",
+                    (Rotina::R399, Bloco::Item) => "Item — para cada RCA",
+                    (Rotina::R316, Bloco::Fechamento) => "Fechamento — grava o pedido",
+                    (Rotina::R399, Bloco::Fechamento) => "Fechamento — depois de cada fornecedor",
+                };
+                let n = self.roteiro(r).bloco(b).len();
+                egui::CollapsingHeader::new(RichText::new(format!("{rotulo}  ·  {n} passo(s)")).strong())
+                    .id_salt(("bloco", r as u8, b as u8))
+                    .default_open(b == Bloco::Item && std::env::var_os("CASCATA_ABRIR_ROTEIRO").is_some())
+                    .show(ui, |ui| {
+                        self.editor_bloco(ui, r, b, &nomes_pontos);
+                    });
+            }
+        });
+    }
+
+    fn editor_bloco(&mut self, ui: &mut Ui, r: Rotina, b: Bloco, pontos: &[String]) {
+        let p = self.p();
+        let passos = self.roteiro_mut(r).bloco_mut(b);
+        let mut mover: Option<(usize, i32)> = None;
+        let mut remover = None;
+        egui::Grid::new(("grade_passos", r as u8, b as u8))
+            .num_columns(6)
+            .spacing(vec2(8.0, 6.0))
+            .show(ui, |ui| {
+                for (i, ps) in passos.iter_mut().enumerate() {
+                    {
+                        ui.label(RichText::new(format!("{:>2}", i + 1)).monospace().color(p.fraco));
+                        let mut tipo = ps.acao.tipo();
+                        egui::ComboBox::from_id_salt(("tipo", r as u8, b as u8, i))
+                            .width(92.0)
+                            .selected_text(tipo)
+                            .show_ui(ui, |ui| {
+                                for t in ["Clicar", "Digitar", "Colar", "Tecla", "Esperar"] {
+                                    ui.selectable_value(&mut tipo, t, t);
+                                }
+                            });
+                        if tipo != ps.acao.tipo() {
+                            ps.acao = match tipo {
+                                "Clicar" => Acao::Clicar {
+                                    ponto: pontos.first().cloned().unwrap_or_default(),
+                                    duplo: false,
+                                    direito: false,
+                                },
+                                "Digitar" => Acao::Digitar { texto: String::new() },
+                                "Colar" => Acao::Colar { texto: String::new() },
+                                "Tecla" => Acao::Tecla {
+                                    tecla: "Enter".into(),
+                                    vezes: 1,
+                                },
+                                _ => Acao::Esperar,
+                            };
+                        }
+                        ui.horizontal(|ui| match &mut ps.acao {
+                            Acao::Clicar { ponto, duplo, .. } => {
+                                egui::ComboBox::from_id_salt(("ponto", r as u8, b as u8, i))
+                                    .width(170.0)
+                                    .selected_text(ponto.as_str())
+                                    .show_ui(ui, |ui| {
+                                        for n in pontos {
+                                            ui.selectable_value(ponto, n.clone(), n);
+                                        }
+                                    });
+                                ui.checkbox(duplo, "duplo");
+                            }
+                            Acao::Digitar { texto } | Acao::Colar { texto } => {
+                                ui.add(
+                                    egui::TextEdit::singleline(texto)
+                                        .desired_width(220.0)
+                                        .hint_text("{variavel} ou texto"),
+                                );
+                            }
+                            Acao::Tecla { tecla, vezes } => {
+                                ui.add(egui::TextEdit::singleline(tecla).desired_width(110.0));
+                                egui::ComboBox::from_id_salt(("tecla", r as u8, b as u8, i))
+                                    .width(24.0)
+                                    .selected_text("")
+                                    .show_ui(ui, |ui| {
+                                        for t in au::TECLAS_COMUNS {
+                                            if ui.selectable_label(tecla == t, t).clicked() {
+                                                *tecla = t.to_string();
+                                            }
+                                        }
+                                    });
+                                ui.label("×");
+                                ui.add(egui::DragValue::new(vezes).range(1..=99));
+                                if au::Atalho::ler(tecla).is_err() {
+                                    ui.label(RichText::new("tecla inválida").color(p.erro));
+                                }
+                            }
+                            Acao::Esperar => {
+                                ui.label(RichText::new("só espera").color(p.fraco));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("depois espera").color(p.fraco));
+                            ui.add(
+                                egui::DragValue::new(&mut ps.espera)
+                                    .range(0.0..=120.0)
+                                    .speed(0.1)
+                                    .fixed_decimals(1)
+                                    .suffix(" s"),
+                            );
+                        });
+                        ui.add_sized(vec2(160.0, 26.0), egui::TextEdit::singleline(&mut ps.nota).hint_text("nota"));
+                        ui.horizontal(|ui| {
+                            if ui.small_button("↑").on_hover_text("subir").clicked() {
+                                mover = Some((i, -1));
+                            }
+                            if ui.small_button("↓").on_hover_text("descer").clicked() {
+                                mover = Some((i, 1));
+                            }
+                            if ui.small_button("🗑").on_hover_text("remover").clicked() {
+                                remover = Some(i);
+                            }
+                        });
+                        ui.end_row();
+                    }
+                }
+            });
+        if let Some((i, d)) = mover {
+            let j = i as i32 + d;
+            if j >= 0 && (j as usize) < passos.len() {
+                passos.swap(i, j as usize);
+            }
+        }
+        if let Some(i) = remover {
+            passos.remove(i);
+        }
+        if ui.button("+ passo").clicked() {
+            passos.push(Passo {
+                acao: Acao::Tecla {
+                    tecla: "Enter".into(),
+                    vezes: 1,
+                },
+                espera: 1.0,
+                nota: String::new(),
+            });
+        }
+    }
+
+    fn executar(&mut self, ui: &mut Ui, ctx: &egui::Context, r: Rotina) {
+        let p = self.p();
+        let lote = self.lote(r);
+        let problemas = self.roteiro(r).problemas();
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            titulo_secao(ui, &p, "4 · Rodar");
+            egui::Grid::new(("exec", r as u8))
+                .num_columns(2)
+                .spacing(vec2(14.0, 8.0))
+                .show(ui, |ui| {
+                    ui.label("Tempo para trocar para o WinThor");
+                    ui.add(
+                        egui::DragValue::new(&mut self.roteiro_mut(r).espera_inicial)
+                            .range(3.0..=120.0)
+                            .suffix(" s"),
+                    );
+                    ui.end_row();
+                    ui.label("Ritmo");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Slider::new(&mut self.cfg.auto.velocidade, 0.3..=2.0)
+                                .step_by(0.1)
+                                .custom_formatter(|v, _| format!("esperas × {v:.1}")),
+                        );
+                        ui.label(RichText::new("menos que 1 = mais rápido. Se o WinThor estiver lento, aumente.").color(p.fraco));
+                    });
+                    ui.end_row();
+                    let total = lote.as_ref().map(|l| l.grupos.len()).unwrap_or(0);
+                    ui.label(if r == Rotina::R316 {
+                        "Começar do pedido nº"
+                    } else {
+                        "Começar do fornecedor nº"
+                    });
+                    ui.horizontal(|ui| {
+                        let ini = match r {
+                            Rotina::R316 => &mut self.auto.inicio_316,
+                            Rotina::R399 => &mut self.auto.inicio_399,
+                        };
+                        if *ini == 0 {
+                            *ini = 1;
+                        }
+                        ui.add(egui::DragValue::new(ini).range(1..=total.max(1)));
+                        ui.label(RichText::new(format!("de {}", milhar(total))).color(p.fraco));
+                    });
+                    ui.end_row();
+                });
+            if let Some(l) = &lote {
+                let est = self.roteiro(r).duracao_estimada(l, self.cfg.auto.velocidade);
+                ui.label(RichText::new(format!("Tempo estimado: {}", duracao(est))).color(p.fraco));
+            }
+            for pr in &problemas {
+                widgets::aviso(ui, &p, p.erro, "✖", pr);
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let pode = lote.as_ref().map(|l| !l.grupos.is_empty()).unwrap_or(false) && problemas.is_empty();
+                let r1 = ui
+                    .add_enabled_ui(pode && cfg!(windows), |ui| {
+                        widgets::botao_primario(ui, &p, "▶  Iniciar digitação")
+                    })
+                    .inner;
+                if r1.clicked() {
+                    self.iniciar(ctx, r);
+                }
+                if ui
+                    .add_enabled(pode, egui::Button::new("Simular (sem mexer no mouse)"))
+                    .clicked()
+                {
+                    self.simular(r);
+                }
+                if !pode {
+                    ui.label(RichText::new("Escolha os dados acima para liberar.").color(p.fraco));
+                } else if !cfg!(windows) {
+                    ui.label(RichText::new("A digitação de verdade só roda no Windows.").color(p.fraco));
+                }
+            });
+            if !self.auto.simulacao.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Simulação dos 2 primeiros grupos · {} ações",
+                        self.auto.simulacao.len()
+                    ))
+                    .strong(),
+                );
+                egui::ScrollArea::vertical().max_height(220.0).id_salt("sim").show(ui, |ui| {
+                    for (i, l) in self.auto.simulacao.iter().enumerate() {
+                        ui.label(RichText::new(format!("{:>3}  {l}", i + 1)).monospace().size(12.5));
+                    }
+                });
+            }
+        });
+    }
+
+    fn painel_rodando(&mut self, ui: &mut Ui, r: Rotina) {
+        let p = self.p();
+        let Some(run) = &self.auto.rodando else { return };
+        let total = run.total.max(1);
+        let feitos = run.inicio + run.concluidos;
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            titulo_secao(
+                ui,
+                &p,
+                if r == Rotina::R316 {
+                    "Digitando pedidos · 316"
+                } else {
+                    "Cadastrando metas · 399"
+                },
+            );
+            if run.contagem > 0 {
+                ui.label(widgets::forte(format!("Começa em {} s — abra o WinThor agora", run.contagem), 24.0).color(p.aviso));
+            } else if run.pausado {
+                ui.label(widgets::forte("Pausado — aperte Pause para continuar", 22.0).color(p.aviso));
+            } else if let Some((i, t)) = &run.atual {
+                ui.label(widgets::forte(format!("{} de {} · {t}", i + 1, milhar(total)), 22.0));
+            }
+            ui.add_space(6.0);
+            ui.add(
+                egui::ProgressBar::new(feitos as f32 / total as f32)
+                    .text(format!("{} de {} concluídos", milhar(feitos), milhar(total)))
+                    .fill(p.acento),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if widgets::botao_primario(ui, &p, "■  Parar").clicked() {
+                    run.controle.parar.store(true, Ordering::SeqCst);
+                }
+                let pausado = run.controle.pausado.load(Ordering::SeqCst);
+                if ui.button(if pausado { "▶ Continuar" } else { "⏸ Pausar" }).clicked() {
+                    run.controle.pausado.store(!pausado, Ordering::SeqCst);
+                }
+                ui.label(
+                    RichText::new("ou F12 / mouse no canto superior esquerdo para parar · Pause para pausar").color(p.fraco),
+                );
+            });
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .stick_to_bottom(true)
+                .id_salt("passos")
+                .show(ui, |ui| {
+                    for l in &run.passos {
+                        ui.label(RichText::new(l).monospace().size(12.5).color(Color32::from_gray(170)));
+                    }
+                });
+        });
+    }
+}

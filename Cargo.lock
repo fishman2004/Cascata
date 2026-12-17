@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "cascata"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -249,6 +249,7 @@ dependencies = [
  "rust_xlsxwriter",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

@@ -1,6 +1,6 @@
 [package]
 name = "cascata"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2021"
 description = "Planejador de bonificações em cascata: filtra clientes, monta o plano de metas e divide entre digitadores."
 license = "MIT"
@@ -33,3 +33,11 @@ rfd = "0.18"
 # No Windows o desenho usa DirectX 12 (wgpu), que funciona até em PC sem
 # placa de vídeo; se falhar, o app reabre sozinho em OpenGL (--glow).
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "glow", "default_fonts", "persistence"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+] }
