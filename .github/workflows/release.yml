@@ -32,7 +32,8 @@ jobs:
         shell: pwsh
         run: |
           $versao = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          choco install nsis -y --no-progress
+          New-Item -ItemType Directory -Force dist | Out-Null
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
           & "C:\Program Files (x86)\NSIS\makensis.exe" /DVERSAO=$versao /DEXE=..\target\release\cascata.exe "/DSAIDA=..\dist\Instalar Cascata.exe" installer\cascata.nsi
           Copy-Item target\release\cascata.exe "dist\Cascata.exe"
       - uses: actions/upload-artifact@v4
