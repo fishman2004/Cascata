@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cascata — bonificações em cascata</title>
+<title>Cascata — automações e limpeza de listas</title>
 <meta name="description" content="Peneira os clientes, distribui os produtos até bater cada meta e divide o trabalho entre quem vai digitar. App para Windows feito em Rust.">
-<meta property="og:title" content="Cascata — bonificações em cascata">
+<meta property="og:title" content="Cascata — automações e limpeza de listas">
 <meta property="og:description" content="Planejador de bonificações feito em Rust: peneira, cascata de metas e divisão por vendedor.">
 <meta property="og:image" content="img/etapa2-cascata.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -184,6 +184,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
     <div class="links">
       <a href="#como">Como funciona</a>
       <a href="#simulador">Simulador</a>
+      <a href="#automacao">Automação</a>
       <a href="#temas">Temas</a>
       <a href="#dentro">Por dentro</a>
     </div>
@@ -195,7 +196,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   <div class="grid-bg"></div>
   <div class="wrap hero">
     <div>
-      <span class="pill"><b>v1.0</b> App para Windows · feito em Rust</span>
+      <span class="pill"><b>v1.1</b> Automações e limpeza de listas · feito em Rust</span>
       <h1>Bonificações que caem <em>em cascata</em> até a meta bater.</h1>
       <p class="lead">O Cascata lê os relatórios do ERP, peneira quem pode receber, distribui os produtos pedido a pedido e entrega uma lista pronta para cada digitador — sem quebrar a carteira de nenhum vendedor.</p>
       <div class="cta">
@@ -312,6 +313,23 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
   </div>
 </section>
 
+<section id="automacao">
+  <div class="wrap">
+    <div class="stepc reveal">
+      <div class="txt"><div class="num" style="background:var(--b)">⌨</div><h3>E ainda digita no WinThor por você.</h3>
+        <p>A digitação automática substitui as macros de VBA: o Cascata clica e aperta as teclas no ERP, pedido por pedido, com o plano que acabou de montar.</p>
+        <ul>
+          <li>Rotina 316: pedidos de bonificação, com cliente, RCA, produtos e gravação</li>
+          <li>Rotina 399: metas de venda e positivação por fornecedor e RCA</li>
+          <li>Pontos da tela capturados com o mouse e reescalados para qualquer resolução</li>
+          <li>Roteiro editável passo a passo, sem mexer em código</li>
+          <li>F12 ou mouse no canto para parar na hora; Pause pausa e continua</li>
+        </ul></div>
+      <div class="shot"><img src="img/automacao.png" alt="Digitação automática" loading="lazy"></div>
+    </div>
+  </div>
+</section>
+
 <section id="temas">
   <div class="wrap">
     <div class="reveal">
@@ -368,7 +386,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 
 <footer>
   <div class="wrap">
-    <span>Cascata · feito por <a href="https://github.com/fishman2004" style="color:var(--tx)">Kayo Ibiapino</a></span>
+    <span>Cascata · automações e limpeza de listas · feito por <a href="https://github.com/fishman2004" style="color:var(--tx)">Kayo Ibiapino</a></span>
     <span class="mono">Rust · egui · calamine · rust_xlsxwriter · NSIS</span>
   </div>
 </footer>

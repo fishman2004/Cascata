@@ -4,8 +4,8 @@
 
 # Cascata
 
-**Planejador de bonificações em cascata.**
-Peneira os clientes, distribui os produtos até bater cada meta e divide o trabalho entre quem vai digitar — sem nunca quebrar a carteira de um vendedor.
+**Automações e limpeza de listas.**
+Peneira os clientes, distribui as bonificações em cascata até bater cada meta, divide o trabalho entre quem vai digitar — sem nunca quebrar a carteira de um vendedor — e ainda digita tudo no WinThor sozinho.
 
 [![build](https://github.com/fishman2004/cascata/actions/workflows/release.yml/badge.svg)](https://github.com/fishman2004/cascata/actions/workflows/release.yml)
 ![Rust](https://img.shields.io/badge/Rust-2021-dea584?logo=rust&logoColor=white)
@@ -76,6 +76,11 @@ Em **Extras → Digitação automática**, o Cascata digita no WinThor sozinho, 
 - **Roteiro editável** — cada passo (clicar, digitar, colar, tecla, esperar) e cada espera pode ser ajustado se o WinThor mudar; o botão *restaurar* volta ao original.
 - **Segurança** — **F12** ou mouse no **canto superior esquerdo** para na hora; **Pause** pausa e continua. Se parar no meio, o app já sugere de qual pedido continuar.
 - **Simular** — mostra a sequência exata de ações dos dois primeiros pedidos sem tocar no mouse.
+
+<p align="center">
+  <img src="docs/img/automacao.png" width="49%" alt="Digitação automática">
+  <img src="docs/img/automacao-roteiro.png" width="49%" alt="Editor de roteiro">
+</p>
 
 ## O que sai no Excel
 
@@ -161,7 +166,7 @@ Cada tag `v*` gera o instalador e o portátil automaticamente pelo GitHub Action
 
 ## English
 
-**Cascata** is a Windows desktop app (Rust + egui) that builds promotional-bonus order plans to hit supplier targets. It filters the month's customer base through a chain of exclusion rules (already-served, blocked, overdue invoices, special payment terms), allocates products in a *cascade* — each product rides along in every order until its target is met, then drops out — maps each customer to their sales rep, and splits the work across N data-entry people with a longest-processing-time balancer that never splits a rep's orders across lists. Output is a formatted Excel workbook plus one file per person. Ships as a single `.exe` with a no-admin NSIS installer/uninstaller, six themes and a built-in demo mode with synthetic data.
+**Cascata** is a Windows desktop app (Rust + egui) for list cleaning and ERP automation. It builds promotional-bonus order plans to hit supplier targets. It filters the month's customer base through a chain of exclusion rules (already-served, blocked, overdue invoices, special payment terms), allocates products in a *cascade* — each product rides along in every order until its target is met, then drops out — maps each customer to their sales rep, and splits the work across N data-entry people with a longest-processing-time balancer that never splits a rep's orders across lists. Output is a formatted Excel workbook plus one file per person. An optional automation module replaces old VBA macros: it drives the WinThor ERP with `SendInput` (mouse and keyboard) through editable step scripts with calibratable screen points, resolution scaling, pause/resume and an emergency stop. Ships as a single `.exe` with a no-admin NSIS installer/uninstaller, six themes and a built-in demo mode with synthetic data.
 
 ## Licença
 

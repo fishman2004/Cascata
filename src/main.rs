@@ -116,7 +116,7 @@ fn janela(args: &[String], renderer: eframe::Renderer) {
 
     let icone = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Cascata — bonificações em cascata")
+        .with_title("Cascata — automações e limpeza de listas")
         .with_app_id("cascata")
         .with_inner_size(tamanho_inicial())
         .with_min_inner_size([1040.0, 680.0]);

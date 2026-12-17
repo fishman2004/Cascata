@@ -498,7 +498,10 @@ impl CascataApp {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.label(widgets::forte("Cascata", 22.0));
-                ui.label(RichText::new("bonificações em cascata").size(12.0).color(p.fraco));
+                ui.add(
+                    egui::Label::new(RichText::new("automações e limpeza de listas").size(11.0).color(p.fraco))
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
             });
         });
         ui.add_space(22.0);
