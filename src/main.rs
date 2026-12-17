@@ -5,24 +5,114 @@ mod core;
 mod registro;
 mod ui;
 
-fn main() -> eframe::Result {
+use std::sync::atomic::Ordering;
+
+/// Sinal que a janela manda para o lançador quando abriu de verdade.
+const SINAL_OK: &str = "CASCATA_JANELA_OK";
+
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(|a| a == "--cli").unwrap_or(false) {
         if let Err(e) = cli::rodar(&args[1..]) {
             eprintln!("erro: {e}");
             std::process::exit(1);
         }
-        return Ok(());
+        return;
     }
     registro::instalar();
+
+    // Quem já veio com o modo de vídeo escolhido abre a janela direto.
+    let modo = if args.iter().any(|a| a == "--glow") {
+        Some(eframe::Renderer::Glow)
+    } else if args.iter().any(|a| a == "--wgpu") {
+        Some(renderer_directx())
+    } else if !cfg!(windows) && std::env::var_os("CASCATA_LANCADOR").is_none() {
+        Some(eframe::Renderer::Glow)
+    } else {
+        None
+    };
+    match modo {
+        Some(r) => janela(&args, r),
+        None => lancador(&args),
+    }
+}
+
+/// O lançador não abre janela: ele abre o Cascata num processo filho com
+/// OpenGL e, se o filho travar ou fechar antes da janela aparecer, tenta
+/// com DirectX. Assim uma falha de driver nunca deixa o programa "mudo".
+fn lancador(args: &[String]) {
+    use std::io::BufRead;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
     registro::escrever(&format!(
-        "Cascata {} iniciando · {} · args {:?}",
+        "Cascata {} · lançador · {}",
         env!("CARGO_PKG_VERSION"),
-        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
-        args
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
     ));
+    let Ok(exe) = std::env::current_exe() else {
+        mostrar_erro("Não consegui localizar o próprio executável do Cascata.");
+        return;
+    };
+    let mut falhas = Vec::new();
+    for (modo, nome) in [("--glow", "OpenGL"), ("--wgpu", "DirectX")] {
+        registro::escrever(&format!("tentando abrir com {nome}"));
+        let mut filho = match Command::new(&exe).args(args).arg(modo).stdout(Stdio::piped()).spawn() {
+            Ok(f) => f,
+            Err(e) => {
+                falhas.push(format!("{nome}: não iniciou ({e})"));
+                continue;
+            }
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        if let Some(saida) = filho.stdout.take() {
+            std::thread::spawn(move || {
+                for linha in std::io::BufReader::new(saida).lines().map_while(Result::ok) {
+                    if linha.contains(SINAL_OK) {
+                        let _ = tx.send(());
+                        break;
+                    }
+                }
+            });
+        }
+        let inicio = Instant::now();
+        let resultado = loop {
+            if rx.try_recv().is_ok() {
+                break Ok(());
+            }
+            match filho.try_wait() {
+                Ok(Some(status)) => break Err(format!("fechou sozinho (código {:#X})", status.code().unwrap_or(-1) as u32)),
+                Ok(None) => {}
+                Err(e) => break Err(e.to_string()),
+            }
+            if inicio.elapsed() > Duration::from_secs(25) {
+                let _ = filho.kill();
+                break Err("travou ao abrir (25 s sem janela)".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        match resultado {
+            Ok(()) => {
+                registro::escrever(&format!("janela aberta com {nome}"));
+                return;
+            }
+            Err(e) => {
+                registro::escrever(&format!("{nome} falhou: {e}"));
+                falhas.push(format!("{nome}: {e}"));
+            }
+        }
+    }
+    mostrar_erro(&format!(
+        "O Cascata não conseguiu abrir a janela neste computador.\n\n{}\n\nDetalhes em: {}",
+        falhas.join("\n"),
+        registro::onde()
+    ));
+}
+
+fn janela(args: &[String], renderer: eframe::Renderer) {
+    registro::escrever(&format!("abrindo janela com {renderer:?} · args {args:?}"));
+    let args2 = args.to_vec();
     let demo = args.iter().any(|a| a == "--demo");
-    let args2 = args.clone();
 
     let icone = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
@@ -33,20 +123,11 @@ fn main() -> eframe::Result {
     if let Some(i) = icone {
         viewport = viewport.with_icon(i);
     }
-    // Ordem de tentativa: DirectX 12 (wgpu) e, se não subir, OpenGL.
-    // Cada tentativa roda num processo novo porque a janela só pode ser
-    // criada uma vez por processo.
-    let usar_glow = args.iter().any(|a| a == "--glow") || !cfg!(windows);
-    let mut opcoes = eframe::NativeOptions {
+    let opcoes = eframe::NativeOptions {
         viewport,
+        renderer,
         ..Default::default()
     };
-    opcoes.renderer = eframe::Renderer::Glow;
-    #[cfg(windows)]
-    if !usar_glow {
-        opcoes.renderer = eframe::Renderer::Wgpu;
-    }
-    registro::escrever(&format!("abrindo janela com {:?}", opcoes.renderer));
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eframe::run_native(
             "Cascata",
@@ -54,7 +135,8 @@ fn main() -> eframe::Result {
             Box::new(move |cc| {
                 let args = args2;
                 registro::escrever("janela criada, montando interface");
-                registro::JANELA_ABERTA.store(true, std::sync::atomic::Ordering::SeqCst);
+                registro::JANELA_ABERTA.store(true, Ordering::SeqCst);
+                avisar_lancador();
                 let mut app = ui::CascataApp::new(cc);
                 if demo {
                     app.modo_demo();
@@ -88,37 +170,38 @@ fn main() -> eframe::Result {
     }))
     .unwrap_or_else(|_| Err(registro::ultimo_panico()));
 
-    let erro = match r {
-        Ok(()) => {
-            registro::escrever("fechado normalmente");
-            return Ok(());
-        }
-        Err(e) => e,
-    };
-    registro::escrever(&format!("falha: {erro}"));
-    if registro::JANELA_ABERTA.load(std::sync::atomic::Ordering::SeqCst) {
-        mostrar_erro(&format!(
-            "O Cascata encontrou um erro e precisa fechar.\n\n{erro}\n\nDetalhes em: {}",
-            registro::onde()
-        ));
-        std::process::exit(1);
-    }
-    if !usar_glow {
-        // DirectX não subiu: tenta de novo com OpenGL num processo novo.
-        if let Ok(exe) = std::env::current_exe() {
-            let mut a: Vec<String> = args.iter().filter(|x| *x != "--glow").cloned().collect();
-            a.push("--glow".into());
-            registro::escrever("tentando de novo com OpenGL (--glow)");
-            if std::process::Command::new(exe).args(a).spawn().is_ok() {
-                return Ok(());
+    match r {
+        Ok(()) => registro::escrever("fechado normalmente"),
+        Err(erro) => {
+            registro::escrever(&format!("falha: {erro}"));
+            // Erro depois da janela aberta é do programa: avisa quem está usando.
+            // Antes disso, quem decide o que fazer é o lançador.
+            if registro::JANELA_ABERTA.load(Ordering::SeqCst) {
+                mostrar_erro(&format!(
+                    "O Cascata encontrou um erro e precisa fechar.\n\n{erro}\n\nDetalhes em: {}",
+                    registro::onde()
+                ));
             }
+            std::process::exit(1);
         }
     }
-    mostrar_erro(&format!(
-        "O Cascata não conseguiu abrir a janela.\n\n{erro}\n\nDetalhes em: {}",
-        registro::onde()
-    ));
-    std::process::exit(1);
+}
+
+#[cfg(windows)]
+fn renderer_directx() -> eframe::Renderer {
+    eframe::Renderer::Wgpu
+}
+#[cfg(not(windows))]
+fn renderer_directx() -> eframe::Renderer {
+    eframe::Renderer::Glow
+}
+
+/// Diz ao lançador (pela saída padrão) que a janela abriu.
+fn avisar_lancador() {
+    use std::io::Write;
+    let mut s = std::io::stdout();
+    let _ = writeln!(s, "{SINAL_OK}");
+    let _ = s.flush();
 }
 
 #[cfg(windows)]
