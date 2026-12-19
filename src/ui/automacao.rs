@@ -3,7 +3,7 @@
 use super::etapas::escolher_arquivo;
 use super::widgets::{self, cartao, titulo_secao};
 use super::CascataApp;
-use crate::core::automacao::{self as au, entrada, fontes, Acao, Bloco, Controle, Evento, Lote, Passo, Roteiro};
+use crate::core::automacao::{self as au, entrada, fontes, Acao, Bloco, Controle, Evento, Janela, Lote, Passo, Roteiro};
 use crate::core::milhar;
 use egui::{vec2, Align, Color32, Layout, RichText, Ui};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,37 @@ pub struct ConfigAuto {
     pub rca_fixo: String,
     pub velocidade: f32,
     pub fonte_316: Fonte316,
+    /// Versão do roteiro padrão da 316 que está salvo (0 = configuração antiga).
+    #[serde(default)]
+    pub versao_316: u32,
+    /// Bipe a cada pedido digitado e alarme quando algo dá errado.
+    #[serde(default = "sim")]
+    pub sons: bool,
+}
+
+fn sim() -> bool {
+    true
+}
+
+impl ConfigAuto {
+    /// Atualiza um roteiro salvo antigo para o padrão novo, mantendo os pontos
+    /// já capturados. Devolve true se atualizou.
+    pub fn migrar(&mut self) -> bool {
+        if self.versao_316 >= au::VERSAO_316 {
+            return false;
+        }
+        let antigo = self.r316.clone();
+        let mut novo = au::roteiro_316();
+        for pt in novo.pontos.iter_mut() {
+            if let Some(a) = antigo.pontos.iter().find(|x| x.nome == pt.nome) {
+                *pt = a.clone();
+            }
+        }
+        novo.espera_inicial = antigo.espera_inicial;
+        self.r316 = novo;
+        self.versao_316 = au::VERSAO_316;
+        true
+    }
 }
 
 impl Default for ConfigAuto {
@@ -51,6 +82,8 @@ impl Default for ConfigAuto {
             rca_fixo: "60".into(),
             velocidade: 1.0,
             fonte_316: Fonte316::Plano,
+            versao_316: au::VERSAO_316,
+            sons: true,
         }
     }
 }
@@ -63,6 +96,7 @@ pub struct Rodando {
     pub total: usize,
     pub atual: Option<(usize, String)>,
     pub concluidos: usize,
+    pub pulados: Vec<(usize, String, String)>,
     pub contagem: u32,
     pub pausado: bool,
     pub passos: Vec<String>,
@@ -86,6 +120,15 @@ pub struct EstadoAuto {
     pub simulacao: Vec<String>,
     pub resultado: Option<(bool, String)>,
     pub erro: Option<String>,
+    /// Parar depois de N pedidos (0 = todos).
+    pub limite_316: usize,
+    pub limite_399: usize,
+    /// Da última execução: pedidos pulados (nº, título, motivo) e os passos.
+    pub ultimos_pulados: Vec<(usize, String, String)>,
+    pub ultimos_passos: Vec<String>,
+    /// Captura de janela: (rotina, bloco, passo, instante).
+    pub captura_janela: Option<(Rotina, Bloco, usize, f64)>,
+    pub janela_lida: Option<Janela>,
 }
 
 const SEGUNDOS_CAPTURA: f64 = 5.0;
@@ -191,6 +234,30 @@ impl CascataApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
 
+        // captura de janela (para o passo "Se janela")
+        if let Some((r, b, i, t0)) = self.auto.captura_janela {
+            let agora = ctx.input(|x| x.time);
+            if agora - t0 >= SEGUNDOS_CAPTURA {
+                self.auto.captura_janela = None;
+                match entrada::janela_em_foco() {
+                    Some(j) => {
+                        if let Some(Passo {
+                            acao: Acao::SeJanela { titulo, .. },
+                            ..
+                        }) = self.roteiro_mut(r).bloco_mut(b).get_mut(i)
+                        {
+                            *titulo = j.titulo.clone();
+                        }
+                        self.notificar(format!("Janela capturada: \"{}\"", j.titulo));
+                        self.auto.janela_lida = Some(j);
+                    }
+                    None => self.notificar("A captura de janela só funciona no Windows"),
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
         // execução
         let Some(run) = &mut self.auto.rodando else { return };
         let mut fim: Option<(bool, String)> = None;
@@ -202,6 +269,7 @@ impl CascataApp {
                     run.total = total;
                 }
                 Evento::GrupoConcluido => run.concluidos += 1,
+                Evento::GrupoPulado { indice, titulo, motivo } => run.pulados.push((indice + 1, titulo, motivo)),
                 Evento::Passo(t) => {
                     run.passos.push(t);
                     if run.passos.len() > 200 {
@@ -209,14 +277,26 @@ impl CascataApp {
                     }
                 }
                 Evento::Pausado(p) => run.pausado = p,
-                Evento::Fim { concluidos } => fim = Some((true, format!("Pronto! {} digitado(s).", milhar(concluidos)))),
-                Evento::Parado { motivo, concluidos } => {
-                    let prox = run.inicio + concluidos + 1;
+                Evento::Fim { concluidos, pulados } => {
+                    let extra = if pulados > 0 {
+                        format!(" {} pulado(s) — veja a lista abaixo.", milhar(pulados))
+                    } else {
+                        String::new()
+                    };
+                    fim = Some((true, format!("Pronto! {} digitado(s).{extra}", milhar(concluidos))))
+                }
+                Evento::Parado {
+                    motivo,
+                    concluidos,
+                    pulados,
+                } => {
+                    let prox = run.inicio + concluidos + pulados + 1;
                     fim = Some((
                         false,
                         format!(
-                            "Digitação interrompida: {motivo}. {} concluído(s) — para continuar, comece do nº {prox}.",
-                            milhar(concluidos)
+                            "Digitação interrompida: {motivo}. {} concluído(s), {} pulado(s) — para continuar, comece do nº {prox}.",
+                            milhar(concluidos),
+                            milhar(pulados)
                         ),
                     ))
                 }
@@ -224,8 +304,10 @@ impl CascataApp {
         }
         if let Some((ok, msg)) = fim {
             let run = self.auto.rodando.take().unwrap();
+            self.auto.ultimos_pulados = run.pulados.clone();
+            self.auto.ultimos_passos = run.passos.clone();
             if !ok {
-                let prox = run.inicio + run.concluidos + 1;
+                let prox = run.inicio + run.concluidos + run.pulados.len() + 1;
                 match run.rotina {
                     Rotina::R316 => self.auto.inicio_316 = prox,
                     Rotina::R399 => self.auto.inicio_399 = prox,
@@ -255,17 +337,54 @@ impl CascataApp {
             - 1;
         let roteiro = self.roteiro(r).clone();
         let velocidade = self.cfg.auto.velocidade;
+        let limite = match r {
+            Rotina::R316 => self.auto.limite_316,
+            Rotina::R399 => self.auto.limite_399,
+        };
+        let limite = if limite == 0 { None } else { Some(limite) };
         let controle = Arc::new(Controle::default());
+        let (tx_exec, rx_exec) = std::sync::mpsc::channel::<Evento>();
         let (tx, rx) = std::sync::mpsc::channel();
         let c2 = controle.clone();
         let ctx2 = ctx.clone();
         let total = lote.grupos.len();
+        let sons = self.cfg.auto.sons;
+        // Repassa os eventos para a tela e toca os sons daqui, porque com o
+        // Cascata minimizado a tela pode não estar sendo redesenhada.
+        let ctx3 = ctx.clone();
         std::thread::spawn(move || {
+            for ev in rx_exec {
+                let terminou = matches!(ev, Evento::Fim { .. } | Evento::Parado { .. });
+                if sons {
+                    match &ev {
+                        Evento::GrupoConcluido => au::sons::tocar(au::sons::Som::Ok),
+                        Evento::GrupoPulado { .. } => au::sons::tocar(au::sons::Som::Alerta),
+                        Evento::Parado { .. } => au::sons::tocar(au::sons::Som::Alerta),
+                        Evento::Fim { pulados, .. } => au::sons::tocar(if *pulados > 0 {
+                            au::sons::Som::Alerta
+                        } else {
+                            au::sons::Som::Fim
+                        }),
+                        _ => {}
+                    }
+                }
+                let _ = tx.send(ev);
+                ctx3.request_repaint();
+                if terminou {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    entrada::restaurar_cascata();
+                    break;
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            let tx = tx_exec;
             let ex = au::Execucao {
                 roteiro: &roteiro,
                 lote: &lote,
                 inicio,
                 velocidade,
+                limite,
                 controle: c2,
                 eventos: tx,
             };
@@ -285,6 +404,7 @@ impl CascataApp {
             total,
             atual: None,
             concluidos: 0,
+            pulados: vec![],
             contagem: 0,
             pausado: false,
             passos: vec![],
@@ -305,6 +425,7 @@ impl CascataApp {
             lote: &lote,
             inicio: 0,
             velocidade: 0.0,
+            limite: None,
             controle: Arc::new(Controle::default()),
             eventos: tx,
         };
@@ -344,6 +465,24 @@ impl CascataApp {
                     self.auto.simulacao.clear();
                 }
             }
+            if cfg!(windows) {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .button("📥 Importar")
+                        .on_hover_text("Carrega roteiros, pontos e opções salvos em outro PC")
+                        .clicked()
+                    {
+                        self.importar_config();
+                    }
+                    if ui
+                        .button("📤 Exportar configuração")
+                        .on_hover_text("Salva roteiros, pontos e opções num arquivo para levar para outro PC")
+                        .clicked()
+                    {
+                        self.exportar_config();
+                    }
+                });
+            }
         });
         ui.add_space(10.0);
         widgets::aviso(
@@ -360,6 +499,10 @@ impl CascataApp {
         if let Some(e) = self.auto.erro.clone() {
             ui.add_space(6.0);
             widgets::aviso(ui, &p, p.erro, "✖", &e);
+        }
+        if !self.auto.ultimos_pulados.is_empty() || !self.auto.ultimos_passos.is_empty() {
+            ui.add_space(6.0);
+            self.ultima_execucao(ui);
         }
         ui.add_space(10.0);
 
@@ -641,7 +784,9 @@ impl CascataApp {
                                     }
                                 }
                             }
-                            if pt.ref_largura != w || pt.ref_altura != h {
+                            if !pt.capturado() {
+                                ui.label(RichText::new("ainda não capturado").size(12.0).color(p.erro));
+                            } else if pt.ref_largura != w || pt.ref_altura != h {
                                 ui.label(
                                     RichText::new(format!("medido em {}×{}", pt.ref_largura, pt.ref_altura))
                                         .size(11.5)
@@ -685,7 +830,7 @@ impl CascataApp {
                 .color(p.fraco),
             );
             let nomes_pontos: Vec<String> = self.roteiro(r).pontos.iter().map(|x| x.nome.clone()).collect();
-            for b in [Bloco::Abertura, Bloco::Grupo, Bloco::Item, Bloco::Fechamento] {
+            for b in au::BLOCOS {
                 let rotulo = match (r, b) {
                     (_, Bloco::Abertura) => "Abertura — uma vez, no começo",
                     (Rotina::R316, Bloco::Grupo) => "Cabeçalho — para cada pedido (cliente)",
@@ -694,11 +839,13 @@ impl CascataApp {
                     (Rotina::R399, Bloco::Item) => "Item — para cada RCA",
                     (Rotina::R316, Bloco::Fechamento) => "Fechamento — grava o pedido",
                     (Rotina::R399, Bloco::Fechamento) => "Fechamento — depois de cada fornecedor",
+                    (Rotina::R316, Bloco::AoPular) => "Se um pedido for pulado — deixa o WinThor pronto para o próximo",
+                    (Rotina::R399, Bloco::AoPular) => "Se um fornecedor for pulado",
                 };
                 let n = self.roteiro(r).bloco(b).len();
                 egui::CollapsingHeader::new(RichText::new(format!("{rotulo}  ·  {n} passo(s)")).strong())
                     .id_salt(("bloco", r as u8, b as u8))
-                    .default_open(b == Bloco::Item && std::env::var_os("CASCATA_ABRIR_ROTEIRO").is_some())
+                    .default_open(b == Bloco::Grupo && std::env::var_os("CASCATA_ABRIR_ROTEIRO").is_some())
                     .show(ui, |ui| {
                         self.editor_bloco(ui, r, b, &nomes_pontos);
                     });
@@ -708,6 +855,11 @@ impl CascataApp {
 
     fn editor_bloco(&mut self, ui: &mut Ui, r: Rotina, b: Bloco, pontos: &[String]) {
         let p = self.p();
+        let agora = ui.ctx().input(|x| x.time);
+        let captura = self.auto.captura_janela;
+        let janela_lida = self.auto.janela_lida.clone();
+        let mut pedir_captura: Option<usize> = None;
+        let mut usar_texto: Option<(usize, String)> = None;
         let passos = self.roteiro_mut(r).bloco_mut(b);
         let mut mover: Option<(usize, i32)> = None;
         let mut remover = None;
@@ -723,7 +875,7 @@ impl CascataApp {
                             .width(92.0)
                             .selected_text(tipo)
                             .show_ui(ui, |ui| {
-                                for t in ["Clicar", "Digitar", "Colar", "Tecla", "Esperar"] {
+                                for t in ["Clicar", "Digitar", "Colar", "Tecla", "Esperar", "Se janela", "Focar janela"] {
                                     ui.selectable_value(&mut tipo, t, t);
                                 }
                             });
@@ -734,7 +886,18 @@ impl CascataApp {
                                     duplo: false,
                                     direito: false,
                                 },
-                                "Digitar" => Acao::Digitar { texto: String::new() },
+                                "Digitar" => Acao::Digitar {
+                            texto: String::new(),
+                            limpar: true,
+                        },
+                        "Focar janela" => Acao::Focar { titulo: "TELEMARKETING".into() },
+                        "Se janela" => Acao::SeJanela {
+                            titulo: "Atenção".into(),
+                            texto: String::new(),
+                            espera_max: 3.0,
+                            tecla: "Enter".into(),
+                            pular: true,
+                        },
                                 "Colar" => Acao::Colar { texto: String::new() },
                                 "Tecla" => Acao::Tecla {
                                     tecla: "Enter".into(),
@@ -755,12 +918,72 @@ impl CascataApp {
                                     });
                                 ui.checkbox(duplo, "duplo");
                             }
-                            Acao::Digitar { texto } | Acao::Colar { texto } => {
+                            Acao::Digitar { texto, limpar } => {
+                                ui.add(
+                                    egui::TextEdit::singleline(texto)
+                                        .desired_width(180.0)
+                                        .hint_text("{variavel} ou texto"),
+                                );
+                                ui.checkbox(limpar, "limpar antes")
+                                    .on_hover_text("Apaga o que já estiver no campo (Home, Shift+End, Delete) antes de digitar");
+                            }
+                            Acao::Colar { texto } => {
                                 ui.add(
                                     egui::TextEdit::singleline(texto)
                                         .desired_width(220.0)
                                         .hint_text("{variavel} ou texto"),
                                 );
+                            }
+                            Acao::SeJanela {
+                                titulo,
+                                texto,
+                                espera_max,
+                                tecla,
+                                pular,
+                            } => {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("título contém").color(p.fraco));
+                                        ui.add(egui::TextEdit::singleline(titulo).desired_width(110.0));
+                                        ui.label(RichText::new("e o texto").color(p.fraco));
+                                        ui.add(egui::TextEdit::singleline(texto).desired_width(130.0).hint_text("(opcional)"));
+                                        match captura {
+                                            Some((cr, cb, ci, t0)) if cr == r && cb == b && ci == i => {
+                                                let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
+                                                ui.label(RichText::new(format!("deixe a janela na frente… {falta:.0}")).color(p.aviso));
+                                            }
+                                            _ => {
+                                                if ui
+                                                    .add_enabled(captura.is_none(), egui::Button::new("🔍 Capturar janela"))
+                                                    .on_hover_text("Deixe o aviso aberto no WinThor: em 5 s o Cascata lê o título e os textos dele")
+                                                    .clicked()
+                                                {
+                                                    pedir_captura = Some(i);
+                                                }
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("procurar por até").color(p.fraco));
+                                        ui.add(egui::DragValue::new(espera_max).range(0.2..=60.0).speed(0.1).fixed_decimals(1).suffix(" s"));
+                                        ui.label(RichText::new("se aparecer, aperta").color(p.fraco));
+                                        ui.add(egui::TextEdit::singleline(tecla).desired_width(60.0));
+                                        ui.checkbox(pular, "e pula o pedido");
+                                    });
+                                    if let Some(j) = &janela_lida {
+                                        if j.titulo == *titulo && !j.textos.is_empty() {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(RichText::new("textos lidos:").size(12.0).color(p.fraco));
+                                                for t in j.textos.iter().filter(|t| t.chars().count() > 3).take(6) {
+                                                    let curto: String = t.chars().take(48).collect();
+                                                    if ui.small_button(&curto).on_hover_text("usar como texto a procurar").clicked() {
+                                                        usar_texto = Some((i, curto));
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
                             }
                             Acao::Tecla { tecla, vezes } => {
                                 ui.add(egui::TextEdit::singleline(tecla).desired_width(110.0));
@@ -782,6 +1005,11 @@ impl CascataApp {
                             }
                             Acao::Esperar => {
                                 ui.label(RichText::new("só espera").color(p.fraco));
+                            }
+                            Acao::Focar { titulo } => {
+                                ui.label(RichText::new("trazer para a frente a janela com").color(p.fraco));
+                                ui.add(egui::TextEdit::singleline(titulo).desired_width(140.0));
+                                ui.label(RichText::new("no título").color(p.fraco));
                             }
                         });
                         ui.horizontal(|ui| {
@@ -810,6 +1038,15 @@ impl CascataApp {
                     }
                 }
             });
+        if let Some((i, txt)) = usar_texto {
+            if let Some(Passo {
+                acao: Acao::SeJanela { texto, .. },
+                ..
+            }) = passos.get_mut(i)
+            {
+                *texto = txt;
+            }
+        }
         if let Some((i, d)) = mover {
             let j = i as i32 + d;
             if j >= 0 && (j as usize) < passos.len() {
@@ -828,6 +1065,10 @@ impl CascataApp {
                 espera: 1.0,
                 nota: String::new(),
             });
+        }
+        if let Some(i) = pedir_captura {
+            self.auto.captura_janela = Some((r, b, i, agora));
+            self.auto.janela_lida = None;
         }
     }
 
@@ -848,6 +1089,23 @@ impl CascataApp {
                             .range(3.0..=120.0)
                             .suffix(" s"),
                     );
+                    ui.end_row();
+                    ui.label("Sons");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(
+                            &mut self.cfg.auto.sons,
+                            "bipe a cada pedido digitado e alarme se algo der errado",
+                        );
+                        if ui.small_button("▶ ouvir pedido ok").clicked() {
+                            au::sons::tocar(au::sons::Som::Ok);
+                        }
+                        if ui.small_button("▶ ouvir alarme").clicked() {
+                            au::sons::tocar(au::sons::Som::Alerta);
+                        }
+                        if ui.small_button("▶ ouvir fim").clicked() {
+                            au::sons::tocar(au::sons::Som::Fim);
+                        }
+                    });
                     ui.end_row();
                     ui.label("Ritmo");
                     ui.horizontal(|ui| {
@@ -875,6 +1133,29 @@ impl CascataApp {
                         }
                         ui.add(egui::DragValue::new(ini).range(1..=total.max(1)));
                         ui.label(RichText::new(format!("de {}", milhar(total))).color(p.fraco));
+                    });
+                    ui.end_row();
+                    ui.label("Parar depois de");
+                    ui.horizontal(|ui| {
+                        let lim = match r {
+                            Rotina::R316 => &mut self.auto.limite_316,
+                            Rotina::R399 => &mut self.auto.limite_399,
+                        };
+                        ui.add(egui::DragValue::new(lim).range(0..=total.max(1)).custom_formatter(|v, _| {
+                            if v == 0.0 {
+                                "todos".into()
+                            } else {
+                                format!("{v:.0}")
+                            }
+                        }));
+                        ui.label(
+                            RichText::new(if r == Rotina::R316 {
+                                "pedido(s) — use 1 para testar o roteiro"
+                            } else {
+                                "fornecedor(es)"
+                            })
+                            .color(p.fraco),
+                        );
                     });
                     ui.end_row();
                 });
@@ -926,11 +1207,109 @@ impl CascataApp {
         });
     }
 
+    fn exportar_config(&mut self) {
+        let Some(arq) = salvar_json(&self.cfg.pasta) else { return };
+        match serde_json::to_string_pretty(&self.cfg.auto) {
+            Ok(txt) => match std::fs::write(&arq, txt) {
+                Ok(()) => self.notificar(format!("Configuração salva em {}", arq.display())),
+                Err(e) => self.auto.erro = Some(format!("Não consegui salvar {}: {e}", arq.display())),
+            },
+            Err(e) => self.auto.erro = Some(e.to_string()),
+        }
+    }
+
+    fn importar_config(&mut self) {
+        let Some(arq) = abrir_json(&self.cfg.pasta) else { return };
+        let lido = std::fs::read_to_string(&arq).map_err(|e| e.to_string()).and_then(|t| {
+            serde_json::from_str::<ConfigAuto>(&t).map_err(|e| format!("o arquivo não é uma configuração do Cascata ({e})"))
+        });
+        match lido {
+            Ok(mut c) => {
+                c.migrar();
+                let (w, h) = entrada::tela_atual();
+                let outra = c
+                    .r316
+                    .pontos
+                    .iter()
+                    .chain(c.r399.pontos.iter())
+                    .any(|p| p.capturado() && (p.ref_largura != w || p.ref_altura != h));
+                self.cfg.auto = c;
+                self.auto.erro = None;
+                self.notificar(if outra {
+                    "Configuração importada — os pontos foram medidos em outra resolução: confira e recapture"
+                } else {
+                    "Configuração importada"
+                });
+            }
+            Err(e) => self.auto.erro = Some(format!("Não consegui importar: {e}")),
+        }
+    }
+
+    /// Pedidos pulados e os passos da última execução (para achar onde desandou).
+    fn ultima_execucao(&mut self, ui: &mut Ui) {
+        let p = self.p();
+        let pulados = self.auto.ultimos_pulados.clone();
+        let passos = self.auto.ultimos_passos.clone();
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                titulo_secao(ui, &p, "Última execução");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("limpar").clicked() {
+                        self.auto.ultimos_pulados.clear();
+                        self.auto.ultimos_passos.clear();
+                    }
+                });
+            });
+            if !pulados.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(widgets::forte(format!("{} pedido(s) pulado(s)", pulados.len()), 15.0).color(p.aviso));
+                    if ui.button("📋 Copiar lista").clicked() {
+                        let txt: Vec<String> = pulados.iter().map(|(n, t, m)| format!("{n}\t{t}\t{m}")).collect();
+                        ui.ctx().copy_text(txt.join("\n"));
+                        self.notificar("Lista de pulados copiada — cole no Excel");
+                    }
+                });
+                egui::Grid::new("pulados")
+                    .striped(true)
+                    .num_columns(3)
+                    .spacing(vec2(16.0, 4.0))
+                    .show(ui, |ui| {
+                        for (n, t, m) in pulados.iter().take(200) {
+                            ui.label(RichText::new(format!("nº {n}")).color(p.fraco));
+                            ui.label(t);
+                            ui.label(RichText::new(m).color(p.fraco));
+                            ui.end_row();
+                        }
+                    });
+            }
+            if !passos.is_empty() {
+                egui::CollapsingHeader::new(RichText::new(format!("Últimos {} passos executados", passos.len())).color(p.fraco))
+                    .id_salt("ultimos_passos")
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Se algo desandou, o último passo da lista é onde o Cascata estava. Use \"Copiar passos\" para me mandar.")
+                                .size(12.5)
+                                .color(p.fraco),
+                        );
+                        if ui.small_button("📋 Copiar passos").clicked() {
+                            ui.ctx().copy_text(passos.join("\n"));
+                        }
+                        egui::ScrollArea::vertical().max_height(240.0).stick_to_bottom(true).id_salt("ult_passos").show(ui, |ui| {
+                            for l in &passos {
+                                ui.label(RichText::new(l).monospace().size(12.5));
+                            }
+                        });
+                    });
+            }
+        });
+    }
+
     fn painel_rodando(&mut self, ui: &mut Ui, r: Rotina) {
         let p = self.p();
         let Some(run) = &self.auto.rodando else { return };
         let total = run.total.max(1);
-        let feitos = run.inicio + run.concluidos;
+        let feitos = run.inicio + run.concluidos + run.pulados.len();
         cartao(ui, &p, |ui| {
             ui.set_width(ui.available_width());
             titulo_secao(
@@ -948,6 +1327,9 @@ impl CascataApp {
                 ui.label(widgets::forte("Pausado — aperte Pause para continuar", 22.0).color(p.aviso));
             } else if let Some((i, t)) = &run.atual {
                 ui.label(widgets::forte(format!("{} de {} · {t}", i + 1, milhar(total)), 22.0));
+            }
+            if !run.pulados.is_empty() {
+                ui.label(RichText::new(format!("{} pulado(s) até agora", run.pulados.len())).color(p.aviso));
             }
             ui.add_space(6.0);
             ui.add(
@@ -980,4 +1362,31 @@ impl CascataApp {
                 });
         });
     }
+}
+
+#[cfg(windows)]
+fn salvar_json(pasta: &str) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new()
+        .add_filter("Configuração do Cascata", &["json"])
+        .set_file_name("Cascata - digitacao automatica.json");
+    if std::path::Path::new(pasta).is_dir() {
+        d = d.set_directory(pasta);
+    }
+    d.save_file()
+}
+#[cfg(not(windows))]
+fn salvar_json(_pasta: &str) -> Option<PathBuf> {
+    None
+}
+#[cfg(windows)]
+fn abrir_json(pasta: &str) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new().add_filter("Configuração do Cascata", &["json"]);
+    if std::path::Path::new(pasta).is_dir() {
+        d = d.set_directory(pasta);
+    }
+    d.pick_file()
+}
+#[cfg(not(windows))]
+fn abrir_json(_pasta: &str) -> Option<PathBuf> {
+    None
 }

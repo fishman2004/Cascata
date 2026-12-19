@@ -226,6 +226,9 @@ impl CascataApp {
             auto: automacao::EstadoAuto::default(),
         };
         app.procurar_bases();
+        if app.cfg.auto.migrar() {
+            app.notificar("Roteiro da 316 atualizado — capture os pontos novos em Digitação automática");
+        }
         app
     }
 

@@ -1,12 +1,17 @@
 //! Mouse e teclado de verdade (Windows) e um dispositivo simulado.
 
-use super::{Atalho, Dispositivo};
+use super::{nome_tecla, Atalho, Dispositivo, Janela};
 
 /// Não toca em nada: só anota o que faria. Usado no "Simular" e nos testes.
 pub struct Simulado {
     pub largura: i32,
     pub altura: i32,
     pub registro: Vec<String>,
+    /// Texto digitado que faz aparecer uma janela (para testar o "Se janela").
+    bloqueios: Vec<(String, Janela)>,
+    /// Janela que vai aparecer no próximo Enter (como o WinThor ao carregar o cliente).
+    pendente: Option<Janela>,
+    janela: Option<Janela>,
 }
 
 impl Simulado {
@@ -15,7 +20,16 @@ impl Simulado {
             largura,
             altura,
             registro: vec![],
+            bloqueios: vec![],
+            pendente: None,
+            janela: None,
         }
+    }
+    /// Quando `texto` for digitado e confirmado com Enter, a janela `j` aparece
+    /// e fica na frente até a próxima tecla.
+    #[allow(dead_code)]
+    pub fn bloquear(&mut self, texto: &str, j: Janela) {
+        self.bloqueios.push((texto.to_string(), j));
     }
 }
 
@@ -29,27 +43,27 @@ impl Dispositivo for Simulado {
     }
     fn digitar(&mut self, texto: &str) {
         self.registro.push(format!("digitar {texto}"));
+        if let Some((_, j)) = self.bloqueios.iter().find(|(t, _)| t == texto) {
+            self.pendente = Some(j.clone());
+        }
     }
     fn colar(&mut self, texto: &str) {
         self.registro.push(format!("colar {texto}"));
     }
     fn tecla(&mut self, a: &Atalho) {
-        let nome = match a.tecla {
-            0x0D => "Enter".to_string(),
-            0x09 => "Tab".to_string(),
-            0x08 => "Backspace".to_string(),
-            0x27 => "Seta direita".to_string(),
-            0x28 => "Seta abaixo".to_string(),
-            k @ 0x70..=0x87 => format!("F{}", k - 0x70 + 1),
-            k => (k as u8 as char).to_string(),
-        };
-        let mods = format!(
-            "{}{}{}",
-            if a.ctrl { "Ctrl+" } else { "" },
-            if a.alt { "Alt+" } else { "" },
-            if a.shift { "Shift+" } else { "" }
-        );
-        self.registro.push(format!("tecla {mods}{nome}"));
+        self.registro.push(format!("tecla {}", nome_tecla(a)));
+        if self.janela.take().is_some() {
+            self.registro.push("janela fechada".into());
+        } else if a.tecla == 0x0D && !a.ctrl && !a.alt {
+            self.janela = self.pendente.take();
+        }
+    }
+    fn janela_ativa(&self) -> Option<Janela> {
+        self.janela.clone()
+    }
+    fn focar(&mut self, titulo: &str) -> Option<bool> {
+        self.registro.push(format!("focar {titulo}"));
+        Some(false)
     }
 }
 
@@ -80,23 +94,46 @@ pub fn posicao_mouse() -> Option<(i32, i32)> {
     None
 }
 
+/// A janela que está na frente agora: título e os textos que deu para ler
+/// (botões e mensagens de janelas padrão do Windows).
+pub fn janela_em_foco() -> Option<Janela> {
+    #[cfg(windows)]
+    {
+        return win::janela_em_foco();
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// Traz a janela do próprio Cascata de volta (ao terminar a digitação).
+pub fn restaurar_cascata() {
+    #[cfg(windows)]
+    win::restaurar_proprio();
+}
+
 #[cfg(windows)]
 pub use win::Windows;
 
 #[cfg(windows)]
 mod win {
-    use super::super::{Atalho, Dispositivo, VK_F12, VK_PAUSE};
+    use super::super::{Atalho, Dispositivo, Janela, VK_F12, VK_PAUSE};
     use std::time::Duration;
     use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, VkKeyScanW, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
         KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
         MOUSEINPUT,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageTimeoutW, SetCursorPos, SetForegroundWindow, ShowWindow,
+        SMTO_ABORTIFHUNG, SW_RESTORE, WM_GETTEXT,
+    };
 
     const VK_CONTROL: u16 = 0x11;
     const VK_MENU: u16 = 0x12;
@@ -246,11 +283,142 @@ mod win {
             f12 || canto
         }
 
+        fn janela_ativa(&self) -> Option<Janela> {
+            janela_em_foco()
+        }
+
+        fn focar(&mut self, titulo: &str) -> Option<bool> {
+            let alvo = super::super::normalizar(titulo);
+            let h = janelas_visiveis()
+                .into_iter()
+                .find(|(_, t, _)| super::super::normalizar(t).contains(&alvo))
+                .map(|(h, _, _)| h)?;
+            if unsafe { GetForegroundWindow() } == h {
+                return Some(false);
+            }
+            // Clicar na barra de título é o jeito mais confiável de trazer a
+            // janela para a frente sem mandar tecla nenhuma para ela.
+            let mut r = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            unsafe {
+                if IsIconic(h) != 0 {
+                    ShowWindow(h, SW_RESTORE);
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                GetWindowRect(h, &mut r);
+            }
+            let (x, y) = ((r.left + r.right) / 2, r.top + 12);
+            let mut antes = POINT { x: 0, y: 0 };
+            unsafe {
+                GetCursorPos(&mut antes);
+            }
+            self.clicar(x, y, false, false);
+            std::thread::sleep(Duration::from_millis(150));
+            unsafe {
+                if GetForegroundWindow() != h {
+                    SetForegroundWindow(h);
+                }
+                SetCursorPos(antes.x, antes.y);
+            }
+            Some(true)
+        }
+
         fn pause_apertado(&mut self) -> bool {
             let agora = unsafe { GetAsyncKeyState(VK_PAUSE as i32) } as u16 & 0x8000 != 0;
             let borda = agora && !self.pause_antes;
             self.pause_antes = agora;
             borda
+        }
+    }
+
+    /// Texto de uma janela/controle, inclusive de outro programa (com limite de tempo).
+    fn texto_de(h: HWND) -> String {
+        let mut buf = [0u16; 512];
+        let mut res: usize = 0;
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                h,
+                WM_GETTEXT,
+                buf.len(),
+                buf.as_mut_ptr() as LPARAM,
+                SMTO_ABORTIFHUNG,
+                200,
+                &mut res,
+            )
+        };
+        let n = if ok != 0 && res > 0 {
+            res.min(buf.len())
+        } else {
+            unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize
+        };
+        String::from_utf16_lossy(&buf[..n]).trim().to_string()
+    }
+
+    unsafe extern "system" fn coletar(h: HWND, l: LPARAM) -> windows_sys::core::BOOL {
+        let v = unsafe { &mut *(l as *mut Vec<String>) };
+        let t = texto_de(h);
+        if !t.is_empty() && v.len() < 40 {
+            v.push(t);
+        }
+        1
+    }
+
+    pub fn janela_em_foco() -> Option<Janela> {
+        let h = unsafe { GetForegroundWindow() };
+        if h.is_null() {
+            return None;
+        }
+        let titulo = texto_de(h);
+        let mut textos: Vec<String> = Vec::new();
+        unsafe {
+            EnumChildWindows(h, Some(coletar), &mut textos as *mut Vec<String> as LPARAM);
+        }
+        Some(Janela { titulo, textos })
+    }
+
+    unsafe extern "system" fn juntar(h: HWND, l: LPARAM) -> windows_sys::core::BOOL {
+        let v = unsafe { &mut *(l as *mut Vec<HWND>) };
+        v.push(h);
+        1
+    }
+
+    /// Janelas principais visíveis: (handle, título, processo).
+    fn janelas_visiveis() -> Vec<(HWND, String, u32)> {
+        let mut hs: Vec<HWND> = Vec::new();
+        unsafe {
+            EnumWindows(Some(juntar), &mut hs as *mut Vec<HWND> as LPARAM);
+        }
+        hs.into_iter()
+            .filter(|h| unsafe { IsWindowVisible(*h) } != 0)
+            .filter_map(|h| {
+                let mut buf = [0u16; 512];
+                let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize;
+                if n == 0 {
+                    return None;
+                }
+                let mut pid = 0u32;
+                unsafe {
+                    GetWindowThreadProcessId(h, &mut pid);
+                }
+                Some((h, String::from_utf16_lossy(&buf[..n]), pid))
+            })
+            .collect()
+    }
+
+    pub fn restaurar_proprio() {
+        let eu = unsafe { GetCurrentProcessId() };
+        if let Some((h, _, _)) = janelas_visiveis()
+            .into_iter()
+            .find(|(_, t, pid)| *pid == eu && t.starts_with("Cascata"))
+        {
+            unsafe {
+                ShowWindow(h, SW_RESTORE);
+                SetForegroundWindow(h);
+            }
         }
     }
 

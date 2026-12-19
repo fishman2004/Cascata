@@ -14,6 +14,7 @@
 
 pub mod entrada;
 pub mod fontes;
+pub mod sons;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -45,6 +46,10 @@ impl Ponto {
             ref_altura: 1080,
         }
     }
+    /// Ponto com coordenada (0, 0) ainda não foi capturado.
+    pub fn capturado(&self) -> bool {
+        self.x != 0 || self.y != 0
+    }
     /// Converte para a resolução atual, como o VBA fazia (x / 1920 * largura).
     pub fn na_tela(&self, largura: i32, altura: i32) -> (i32, i32) {
         if self.ref_largura <= 0 || self.ref_altura <= 0 || largura <= 0 || altura <= 0 {
@@ -61,14 +66,38 @@ impl Ponto {
 pub enum Acao {
     /// Clique no ponto com esse nome.
     Clicar { ponto: String, duplo: bool, direito: bool },
-    /// Digita o texto tecla por tecla.
-    Digitar { texto: String },
+    /// Digita o texto tecla por tecla. Com `limpar`, apaga o que já está
+    /// no campo antes (Home, Shift+End, Delete).
+    Digitar {
+        texto: String,
+        #[serde(default)]
+        limpar: bool,
+    },
     /// Copia o texto e cola com Ctrl+V (como a macro da 399 fazia).
     Colar { texto: String },
     /// Aperta uma tecla ou atalho ("Enter", "F10", "Alt+O", "Backspace"...).
     Tecla { tecla: String, vezes: u32 },
     /// Só espera.
     Esperar,
+    /// Se aparecer uma janela (aviso, erro) com esse título/texto em até
+    /// `espera_max` segundos: aperta `tecla` para fechar e, com `pular`,
+    /// desiste deste pedido e vai para o próximo.
+    SeJanela {
+        titulo: String,
+        #[serde(default)]
+        texto: String,
+        espera_max: f32,
+        tecla: String,
+        #[serde(default = "verdadeiro")]
+        pular: bool,
+    },
+    /// Garante que a janela cujo título contém `titulo` está na frente
+    /// (clica na barra de título dela se outra janela tiver passado por cima).
+    Focar { titulo: String },
+}
+
+fn verdadeiro() -> bool {
+    true
 }
 
 impl Acao {
@@ -79,6 +108,8 @@ impl Acao {
             Acao::Colar { .. } => "Colar",
             Acao::Tecla { .. } => "Tecla",
             Acao::Esperar => "Esperar",
+            Acao::SeJanela { .. } => "Se janela",
+            Acao::Focar { .. } => "Focar janela",
         }
     }
 }
@@ -98,7 +129,11 @@ pub enum Bloco {
     Grupo,
     Item,
     Fechamento,
+    /// Roda quando um grupo é pulado (ex.: F5 para limpar a tela).
+    AoPular,
 }
+
+pub const BLOCOS: [Bloco; 5] = [Bloco::Abertura, Bloco::Grupo, Bloco::Item, Bloco::Fechamento, Bloco::AoPular];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Roteiro {
@@ -110,6 +145,8 @@ pub struct Roteiro {
     pub grupo: Vec<Passo>,
     pub item: Vec<Passo>,
     pub fechamento: Vec<Passo>,
+    #[serde(default)]
+    pub ao_pular: Vec<Passo>,
 }
 
 impl Roteiro {
@@ -119,6 +156,7 @@ impl Roteiro {
             Bloco::Grupo => &self.grupo,
             Bloco::Item => &self.item,
             Bloco::Fechamento => &self.fechamento,
+            Bloco::AoPular => &self.ao_pular,
         }
     }
     pub fn bloco_mut(&mut self, b: Bloco) -> &mut Vec<Passo> {
@@ -127,6 +165,7 @@ impl Roteiro {
             Bloco::Grupo => &mut self.grupo,
             Bloco::Item => &mut self.item,
             Bloco::Fechamento => &mut self.fechamento,
+            Bloco::AoPular => &mut self.ao_pular,
         }
     }
     pub fn ponto(&self, nome: &str) -> Option<&Ponto> {
@@ -136,11 +175,30 @@ impl Roteiro {
     /// Problemas que impedem rodar (ponto inexistente, tecla inválida...).
     pub fn problemas(&self) -> Vec<String> {
         let mut v = Vec::new();
-        for b in [Bloco::Abertura, Bloco::Grupo, Bloco::Item, Bloco::Fechamento] {
+        for b in BLOCOS {
             for (i, p) in self.bloco(b).iter().enumerate() {
                 match &p.acao {
-                    Acao::Clicar { ponto, .. } if self.ponto(ponto).is_none() => {
-                        v.push(format!("{} · passo {}: o ponto \"{ponto}\" não existe", nome_bloco(b), i + 1))
+                    Acao::Clicar { ponto, .. } => match self.ponto(ponto) {
+                        None => v.push(format!("{} · passo {}: o ponto \"{ponto}\" não existe", nome_bloco(b), i + 1)),
+                        Some(pt) if !pt.capturado() => v.push(format!(
+                            "Capture o ponto \"{ponto}\" ({}) — em \"Pontos da tela\"",
+                            pt.descricao
+                        )),
+                        _ => {}
+                    },
+                    Acao::SeJanela {
+                        titulo, texto, tecla, ..
+                    } => {
+                        if titulo.trim().is_empty() && texto.trim().is_empty() {
+                            v.push(format!(
+                                "{} · passo {}: diga o título ou o texto da janela",
+                                nome_bloco(b),
+                                i + 1
+                            ));
+                        }
+                        if !tecla.trim().is_empty() && Atalho::ler(tecla).is_err() {
+                            v.push(format!("{} · passo {}: tecla \"{tecla}\" inválida", nome_bloco(b), i + 1));
+                        }
                     }
                     Acao::Tecla { tecla, .. } => {
                         if let Err(e) = Atalho::ler(tecla) {
@@ -183,6 +241,7 @@ pub fn nome_bloco(b: Bloco) -> &'static str {
         Bloco::Grupo => "Cabeçalho",
         Bloco::Item => "Item",
         Bloco::Fechamento => "Fechamento",
+        Bloco::AoPular => "Ao pular",
     }
 }
 
@@ -267,6 +326,31 @@ fn vk(nome: &str) -> Option<u16> {
     })
 }
 
+/// Nome legível de uma tecla (para o registro da simulação).
+pub fn nome_tecla(a: &Atalho) -> String {
+    let base = match a.tecla {
+        0x0D => "Enter".to_string(),
+        0x09 => "Tab".to_string(),
+        0x1B => "Esc".to_string(),
+        0x08 => "Backspace".to_string(),
+        0x2E => "Delete".to_string(),
+        0x24 => "Home".to_string(),
+        0x23 => "End".to_string(),
+        0x25 => "Seta esquerda".to_string(),
+        0x26 => "Seta acima".to_string(),
+        0x27 => "Seta direita".to_string(),
+        0x28 => "Seta abaixo".to_string(),
+        k @ 0x70..=0x87 => format!("F{}", k - 0x70 + 1),
+        k => (k as u8 as char).to_string(),
+    };
+    format!(
+        "{}{}{}{base}",
+        if a.ctrl { "Ctrl+" } else { "" },
+        if a.alt { "Alt+" } else { "" },
+        if a.shift { "Shift+" } else { "" }
+    )
+}
+
 /// Teclas mais usadas, para o menu do editor.
 pub const TECLAS_COMUNS: [&str; 16] = [
     "Enter",
@@ -338,6 +422,50 @@ pub fn expandir(texto: &str, camadas: &[&Vars]) -> String {
 // ---------------------------------------------------------------------------
 // Execução
 
+/// Uma janela aberta na tela (título e os textos que deu para ler dela).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Janela {
+    pub titulo: String,
+    pub textos: Vec<String>,
+}
+
+/// Minúsculas, sem acento e sem espaços, para comparar "Atenção" com "atencao"
+/// e "T E L E M A R K E T I N G" com "telemarketing".
+pub fn normalizar(t: &str) -> String {
+    t.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            outro => outro,
+        })
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+}
+
+impl Janela {
+    /// O título contém `titulo` e algum texto (ou o título) contém `texto`.
+    pub fn corresponde(&self, titulo: &str, texto: &str) -> bool {
+        let t = normalizar(titulo);
+        let x = normalizar(texto);
+        let tit = normalizar(&self.titulo);
+        let ok_titulo = t.is_empty() || tit.contains(&t);
+        let ok_texto = x.is_empty() || tit.contains(&x) || self.textos.iter().any(|s| normalizar(s).contains(&x));
+        ok_titulo && ok_texto
+    }
+    pub fn resumo(&self) -> String {
+        let maior = self.textos.iter().filter(|t| t.len() > 3).max_by_key(|t| t.len());
+        match maior {
+            Some(t) => format!("{}: {}", self.titulo, t.lines().next().unwrap_or("").trim()),
+            None => self.titulo.clone(),
+        }
+    }
+}
+
 /// Quem de fato move o mouse e aperta teclas (Windows) ou só descreve (simulação).
 pub trait Dispositivo: Send {
     fn tela(&self) -> (i32, i32);
@@ -353,6 +481,15 @@ pub trait Dispositivo: Send {
     fn pause_apertado(&mut self) -> bool {
         false
     }
+    /// A janela que está na frente agora.
+    fn janela_ativa(&self) -> Option<Janela> {
+        None
+    }
+    /// Traz para a frente a janela com esse título. None = não achou;
+    /// Some(false) = já estava na frente; Some(true) = trouxe.
+    fn focar(&mut self, _titulo: &str) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -366,12 +503,28 @@ pub struct Controle {
 #[derive(Clone, Debug)]
 pub enum Evento {
     Contagem(u32),
-    Grupo { indice: usize, total: usize, titulo: String },
+    Grupo {
+        indice: usize,
+        total: usize,
+        titulo: String,
+    },
     GrupoConcluido,
+    GrupoPulado {
+        indice: usize,
+        titulo: String,
+        motivo: String,
+    },
     Passo(String),
     Pausado(bool),
-    Fim { concluidos: usize },
-    Parado { motivo: String, concluidos: usize },
+    Fim {
+        concluidos: usize,
+        pulados: usize,
+    },
+    Parado {
+        motivo: String,
+        concluidos: usize,
+        pulados: usize,
+    },
 }
 
 pub struct Execucao<'a> {
@@ -381,7 +534,8 @@ pub struct Execucao<'a> {
     pub inicio: usize,
     /// Multiplica todas as esperas (1.0 = como no roteiro).
     pub velocidade: f32,
-    /// Roda só a abertura se começar do primeiro grupo.
+    /// Para depois de tantos grupos (None = todos). Bom para testar com 1 pedido.
+    pub limite: Option<usize>,
     pub controle: Arc<Controle>,
     pub eventos: Sender<Evento>,
 }
@@ -428,7 +582,8 @@ impl Execucao<'_> {
         }
     }
 
-    fn rodar_bloco(&self, d: &mut dyn Dispositivo, passos: &[Passo], camadas: &[&Vars]) -> Result<(), Interrupcao> {
+    /// Roda os passos. Devolve `Some(motivo)` se um passo "Se janela" mandou pular o grupo.
+    fn rodar_bloco(&self, d: &mut dyn Dispositivo, passos: &[Passo], camadas: &[&Vars]) -> Result<Option<String>, Interrupcao> {
         let (w, h) = d.tela();
         for p in passos {
             self.checar(d)?;
@@ -442,10 +597,18 @@ impl Execucao<'_> {
                     d.clicar(x, y, *duplo, *direito);
                     format!("{} em {} ({x}, {y})", if *duplo { "Clique duplo" } else { "Clique" }, pt.nome)
                 }
-                Acao::Digitar { texto } => {
+                Acao::Digitar { texto, limpar } => {
                     let t = expandir(texto, camadas);
+                    if *limpar {
+                        for k in ["Home", "Shift+End", "Delete"] {
+                            if let Ok(a) = Atalho::ler(k) {
+                                d.tecla(&a);
+                                std::thread::sleep(Duration::from_millis(40));
+                            }
+                        }
+                    }
                     d.digitar(&t);
-                    format!("Digitar \"{t}\"")
+                    format!("{}Digitar \"{t}\"", if *limpar { "Limpar e " } else { "" })
                 }
                 Acao::Colar { texto } => {
                     let t = expandir(texto, camadas);
@@ -467,16 +630,75 @@ impl Execucao<'_> {
                     }
                 }
                 Acao::Esperar => format!("Esperar {:.1} s", p.espera * self.velocidade),
+                Acao::SeJanela {
+                    titulo,
+                    texto,
+                    espera_max,
+                    tecla,
+                    pular,
+                } => {
+                    let limite = Instant::now() + Duration::from_secs_f32((espera_max * self.velocidade).max(0.0));
+                    let mut achou = None;
+                    loop {
+                        self.checar(d)?;
+                        if let Some(j) = d.janela_ativa() {
+                            if j.corresponde(titulo, texto) {
+                                achou = Some(j);
+                                break;
+                            }
+                        }
+                        if Instant::now() >= limite {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    let rotulo = if texto.trim().is_empty() {
+                        titulo.clone()
+                    } else {
+                        format!("{titulo} / {texto}")
+                    };
+                    match achou {
+                        Some(j) => {
+                            if !tecla.trim().is_empty() {
+                                let a = Atalho::ler(tecla).map_err(Interrupcao::Parar)?;
+                                d.tecla(&a);
+                            }
+                            let motivo = j.resumo();
+                            let _ = self.eventos.send(Evento::Passo(format!(
+                                "Apareceu a janela \"{}\" → {}{}",
+                                j.titulo,
+                                if tecla.trim().is_empty() {
+                                    "nenhuma tecla"
+                                } else {
+                                    tecla.as_str()
+                                },
+                                if *pular { ", pulando este pedido" } else { "" }
+                            )));
+                            self.esperar(d, p.espera)?;
+                            if *pular {
+                                return Ok(Some(motivo));
+                            }
+                            continue;
+                        }
+                        None => format!("Janela \"{rotulo}\" não apareceu — segue"),
+                    }
+                }
+                Acao::Focar { titulo } => match d.focar(titulo) {
+                    Some(true) => format!("Janela \"{titulo}\" estava atrás — trazida para a frente"),
+                    Some(false) => format!("Janela \"{titulo}\" já está na frente"),
+                    None => format!("Janela \"{titulo}\" não encontrada — segue"),
+                },
             };
             let _ = self.eventos.send(Evento::Passo(desc));
             self.esperar(d, p.espera)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Roda o lote inteiro. Bloqueia — chame numa thread.
     pub fn rodar(&self, d: &mut dyn Dispositivo) {
         let mut concluidos = 0usize;
+        let mut pulados = 0usize;
         let r = (|| -> Result<(), Interrupcao> {
             let n = self.roteiro.espera_inicial.max(0.0).ceil() as u32;
             for s in (1..=n).rev() {
@@ -491,6 +713,7 @@ impl Execucao<'_> {
             let vazio = Vars::new();
             if self.inicio == 0 {
                 self.rodar_bloco(d, &self.roteiro.abertura, &[&self.lote.globais, &vazio])?;
+                // (um "Se janela" na abertura não tem grupo para pular: só fecha a janela)
             }
             let total = self.lote.grupos.len();
             for (gi, g) in self.lote.grupos.iter().enumerate().skip(self.inicio) {
@@ -500,19 +723,47 @@ impl Execucao<'_> {
                     total,
                     titulo: g.titulo.clone(),
                 });
-                self.rodar_bloco(d, &self.roteiro.grupo, &[&g.vars, &self.lote.globais])?;
-                for it in &g.itens {
-                    self.rodar_bloco(d, &self.roteiro.item, &[it, &g.vars, &self.lote.globais])?;
+                let gv: [&Vars; 2] = [&g.vars, &self.lote.globais];
+                let mut pulo = self.rodar_bloco(d, &self.roteiro.grupo, &gv)?;
+                if pulo.is_none() {
+                    for it in &g.itens {
+                        pulo = self.rodar_bloco(d, &self.roteiro.item, &[it, &g.vars, &self.lote.globais])?;
+                        if pulo.is_some() {
+                            break;
+                        }
+                    }
                 }
-                self.rodar_bloco(d, &self.roteiro.fechamento, &[&g.vars, &self.lote.globais])?;
-                concluidos += 1;
-                let _ = self.eventos.send(Evento::GrupoConcluido);
+                if pulo.is_none() {
+                    pulo = self.rodar_bloco(d, &self.roteiro.fechamento, &gv)?;
+                }
+                match pulo {
+                    None => {
+                        concluidos += 1;
+                        let _ = self.eventos.send(Evento::GrupoConcluido);
+                    }
+                    Some(motivo) => {
+                        self.rodar_bloco(d, &self.roteiro.ao_pular, &gv)?;
+                        pulados += 1;
+                        let _ = self.eventos.send(Evento::GrupoPulado {
+                            indice: gi,
+                            titulo: g.titulo.clone(),
+                            motivo,
+                        });
+                    }
+                }
+                if self.limite.map(|l| concluidos + pulados >= l).unwrap_or(false) {
+                    break;
+                }
             }
             Ok(())
         })();
         let _ = match r {
-            Ok(()) => self.eventos.send(Evento::Fim { concluidos }),
-            Err(Interrupcao::Parar(motivo)) => self.eventos.send(Evento::Parado { motivo, concluidos }),
+            Ok(()) => self.eventos.send(Evento::Fim { concluidos, pulados }),
+            Err(Interrupcao::Parar(motivo)) => self.eventos.send(Evento::Parado {
+                motivo,
+                concluidos,
+                pulados,
+            }),
         };
     }
 }
@@ -548,14 +799,43 @@ fn tecla(t: &str) -> Acao {
     }
 }
 fn digitar(t: &str) -> Acao {
-    Acao::Digitar { texto: t.into() }
+    Acao::Digitar {
+        texto: t.into(),
+        limpar: false,
+    }
+}
+fn digitar_limpo(t: &str) -> Acao {
+    Acao::Digitar {
+        texto: t.into(),
+        limpar: true,
+    }
 }
 fn colar(t: &str) -> Acao {
     Acao::Colar { texto: t.into() }
 }
 
-/// Rotina 316 — digitar pedido de bonificação (macro "Start_316").
+/// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
+/// atualiza o roteiro salvo e mantém os pontos já capturados).
+pub const VERSAO_316: u32 = 2;
+
+/// Título da janela do pedido na 316 (vem com as letras espaçadas).
+const JANELA_PEDIDO: &str = "TELEMARKETING";
+
+/// Rotina 316 — digitar pedido de bonificação (baseado na macro "Start_316").
+///
+/// v2: limpa o campo antes de digitar o cliente, pula clientes que o WinThor
+/// recusa (aviso "Atenção", ex.: duplicata vencida há mais de 45 dias) e
+/// garante que a janela do pedido está na frente antes de digitar.
 pub fn roteiro_316() -> Roteiro {
+    let focar = |nota: &str| {
+        pn(
+            Acao::Focar {
+                titulo: JANELA_PEDIDO.into(),
+            },
+            0.3,
+            nota,
+        )
+    };
     Roteiro {
         nome: "WinThor 316 · Digitar pedido".into(),
         pontos: vec![
@@ -567,10 +847,22 @@ pub fn roteiro_316() -> Roteiro {
         abertura: vec![],
         grupo: vec![
             pn(clicar("cliente"), 1.0, "campo do cliente"),
-            p(digitar("{cliente}"), 1.0),
-            p(tecla("Enter"), 2.0),
+            p(digitar_limpo("{cliente}"), 1.0),
+            p(tecla("Enter"), 0.5),
+            pn(
+                Acao::SeJanela {
+                    titulo: "Atenção".into(),
+                    texto: String::new(),
+                    espera_max: 2.0,
+                    tecla: "Enter".into(),
+                    pular: true,
+                },
+                0.5,
+                "cliente bloqueado (ex.: duplicata 45 dias)",
+            ),
             pn(clicar("telemarketing"), 3.0, "telemarketing"),
             p(tecla("F10"), 7.0),
+            focar("a janela do pedido tem que estar na frente"),
             p(tecla("Alt+O"), 1.0),
             p(tecla("Enter"), 1.0),
             pn(digitar("{tv}"), 1.0, "tipo de venda"),
@@ -586,6 +878,7 @@ pub fn roteiro_316() -> Roteiro {
             pn(tecla("F5"), 2.0, "vai para os itens"),
         ],
         item: vec![
+            focar(""),
             p(Acao::Esperar, 1.0),
             pn(digitar("{produto}"), 1.0, "código do produto"),
             p(tecla("Enter"), 1.0),
@@ -598,6 +891,7 @@ pub fn roteiro_316() -> Roteiro {
             p(tecla("Alt+O"), 1.0),
         ],
         fechamento: vec![
+            focar(""),
             p(Acao::Esperar, 3.0),
             pn(tecla("F2"), 5.0, "gravar"),
             p(tecla("Enter"), 2.0),
@@ -608,6 +902,7 @@ pub fn roteiro_316() -> Roteiro {
             p(tecla("Enter"), 2.0),
             pn(tecla("F9"), 2.0, "novo pedido"),
         ],
+        ao_pular: vec![pn(tecla("F5"), 2.0, "limpa a tela para o próximo cliente")],
     }
 }
 
@@ -675,6 +970,7 @@ pub fn roteiro_399() -> Roteiro {
             pn(tecla("Enter"), 1.0, "confirma o RCA"),
         ],
         fechamento: vec![],
+        ao_pular: vec![],
     }
 }
 
@@ -741,18 +1037,153 @@ mod tests {
             lote: &lote,
             inicio: 0,
             velocidade: 0.0,
+            limite: None,
             controle: Arc::new(Controle::default()),
             eventos: tx,
         };
         let mut d = entrada::Simulado::new(1920, 1080);
         ex.rodar(&mut d);
         let log = d.registro.join(" | ");
-        assert!(log.starts_with("clique (632,303) | digitar 290693 | tecla Enter"));
+        assert!(
+            log.starts_with("clique (632,303) | tecla Home | tecla Shift+End | tecla Delete | digitar 290693 | tecla Enter | clique (1089,614) | tecla F10 | focar TELEMARKETING"),
+            "{log}"
+        );
         assert!(log.contains("digitar 271055"));
         assert!(log.contains("digitar 7227"));
         assert!(log.contains("digitar A VISTA"));
         assert!(log.ends_with("tecla F9"));
-        let fim = rx.try_iter().any(|e| matches!(e, Evento::Fim { concluidos: 1 }));
+        let fim = rx.try_iter().any(|e| {
+            matches!(
+                e,
+                Evento::Fim {
+                    concluidos: 1,
+                    pulados: 0
+                }
+            )
+        });
         assert!(fim);
+    }
+
+    /// Cliente bloqueado: aparece o aviso "Atenção", o Cascata dá Enter,
+    /// limpa a tela (F5) e segue para o próximo cliente.
+    #[test]
+    fn pula_cliente_bloqueado() {
+        let mut lote = Lote::default();
+        for cli in ["111", "222", "333"] {
+            let mut g = Grupo {
+                titulo: cli.into(),
+                ..Default::default()
+            };
+            g.vars.insert("cliente".into(), cli.into());
+            let mut it = Vars::new();
+            it.insert("produto".into(), "7227".into());
+            g.itens.push(it);
+            lote.grupos.push(g);
+        }
+        let mut r = roteiro_316();
+        r.espera_inicial = 0.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ex = Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            limite: None,
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let mut d = entrada::Simulado::new(1920, 1080);
+        d.bloquear(
+            "222",
+            Janela {
+                titulo: "Atenção".into(),
+                textos: vec!["OK".into(), "Venda para este cliente não pode ser realizada.".into()],
+            },
+        );
+        ex.rodar(&mut d);
+        let eventos: Vec<Evento> = rx.try_iter().collect();
+        let pulados: Vec<&Evento> = eventos.iter().filter(|e| matches!(e, Evento::GrupoPulado { .. })).collect();
+        assert_eq!(pulados.len(), 1);
+        if let Evento::GrupoPulado { titulo, motivo, .. } = pulados[0] {
+            assert_eq!(titulo, "222");
+            assert!(motivo.contains("não pode ser realizada"), "{motivo}");
+        }
+        assert!(eventos.iter().any(|e| matches!(
+            e,
+            Evento::Fim {
+                concluidos: 2,
+                pulados: 1
+            }
+        )));
+        // depois do 222 vem Enter (fecha o aviso) e F5 (limpa), e o 333 é digitado normalmente
+        let log = d.registro.join(" | ");
+        let i222 = log.find("digitar 222").unwrap();
+        let resto = &log[i222..];
+        assert!(resto.contains("janela fechada | tecla F5"), "{resto}");
+        assert!(resto.contains("digitar 333"));
+        assert_eq!(log.matches("tecla F2").count(), 2);
+    }
+
+    /// Roteiro salvo por uma versão antiga (sem "limpar" e sem "ao_pular") ainda abre.
+    #[test]
+    fn le_roteiro_antigo() {
+        let antigo = r#"{"nome":"x","pontos":[],"espera_inicial":10.0,"abertura":[],
+            "grupo":[{"acao":{"Digitar":{"texto":"{cliente}"}},"espera":1.0}],"item":[],"fechamento":[]}"#;
+        let r: Roteiro = serde_json::from_str(antigo).unwrap();
+        assert_eq!(r.grupo[0].acao, Acao::Digitar { texto: "{cliente}".into(), limpar: false });
+        assert!(r.ao_pular.is_empty());
+        let volta: Roteiro = serde_json::from_str(&serde_json::to_string(&roteiro_316()).unwrap()).unwrap();
+        assert_eq!(volta, roteiro_316());
+    }
+
+    #[test]
+    fn janela_corresponde() {
+        let j = Janela {
+            titulo: "Atenção".into(),
+            textos: vec!["O cliente possui duplicata(s) vencida(s)".into()],
+        };
+        assert!(j.corresponde("atencao", ""));
+        let pedido = Janela {
+            titulo: "316 - Digitar Pedido de Venda - T E L E M A R K E T I N G".into(),
+            textos: vec![],
+        };
+        assert!(pedido.corresponde("TELEMARKETING", ""));
+        assert!(pedido.corresponde("digitar pedido", ""));
+        assert!(j.corresponde("Atenção", "duplicata"));
+        assert!(!j.corresponde("Confirmação", ""));
+        assert!(!j.corresponde("Atenção", "limite de crédito"));
+    }
+
+    #[test]
+    fn limite_de_pedidos() {
+        let mut lote = Lote::default();
+        for cli in ["1", "2", "3"] {
+            let mut g = Grupo::default();
+            g.vars.insert("cliente".into(), cli.into());
+            lote.grupos.push(g);
+        }
+        let mut r = roteiro_316();
+        r.espera_inicial = 0.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ex = Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 1,
+            velocidade: 0.0,
+            limite: Some(1),
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let mut d = entrada::Simulado::new(1920, 1080);
+        ex.rodar(&mut d);
+        assert!(rx.try_iter().any(|e| matches!(
+            e,
+            Evento::Fim {
+                concluidos: 1,
+                pulados: 0
+            }
+        )));
+        let log = d.registro.join(" | ");
+        assert!(log.contains("digitar 2") && !log.contains("digitar 3") && !log.contains("digitar 1 "));
     }
 }

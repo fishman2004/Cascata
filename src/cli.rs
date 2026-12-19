@@ -31,6 +31,7 @@ pub fn rodar(args: &[String]) -> Result<(), String> {
             lote: &lote,
             inicio: 0,
             velocidade: 0.0,
+            limite: None,
             controle: Default::default(),
             eventos: tx,
         };
