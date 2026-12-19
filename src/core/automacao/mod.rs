@@ -139,6 +139,33 @@ pub enum Bloco {
 
 pub const BLOCOS: [Bloco; 5] = [Bloco::Abertura, Bloco::Grupo, Bloco::Item, Bloco::Fechamento, Bloco::AoPular];
 
+/// Vigia de telas: pausa a digitação quando aparece uma tela que trava o
+/// WinThor (ex.: "Bloqueios do Pedido de venda") ou quando uma janela
+/// desconhecida fica parada na frente. A pessoa resolve e aperta F5 (segue
+/// para o próximo) ou Pause (continua de onde parou).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Vigia {
+    pub ativo: bool,
+    /// Telas que sempre pausam (título contém).
+    pub titulos: Vec<String>,
+    /// Janelas normais do sistema, que nunca pausam (título contém).
+    pub conhecidas: Vec<String>,
+    /// Pausa se uma janela desconhecida ficar na frente por tantos passos seguidos (0 = não vigia).
+    pub passos_desconhecida: u32,
+}
+
+impl Vigia {
+    pub fn padrao_316() -> Self {
+        Vigia {
+            ativo: true,
+            titulos: vec!["Bloqueios do Pedido".into()],
+            conhecidas: vec!["Digitar Pedido de Venda".into()],
+            passos_desconhecida: 4,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Roteiro {
     pub nome: String,
@@ -151,6 +178,8 @@ pub struct Roteiro {
     pub fechamento: Vec<Passo>,
     #[serde(default)]
     pub ao_pular: Vec<Passo>,
+    #[serde(default)]
+    pub vigia: Vigia,
 }
 
 impl Roteiro {
@@ -431,6 +460,8 @@ pub fn expandir(texto: &str, camadas: &[&Vars]) -> String {
 pub struct Janela {
     pub titulo: String,
     pub textos: Vec<String>,
+    /// Identificador da janela (para saber se é a mesma de antes).
+    pub id: usize,
 }
 
 /// Minúsculas, sem acento e sem espaços, para comparar "Atenção" com "atencao"
@@ -489,6 +520,12 @@ pub trait Dispositivo: Send {
     fn janela_ativa(&self) -> Option<Janela> {
         None
     }
+    /// F5 apertada pela pessoa (só é consultada com a digitação pausada pelo vigia).
+    fn f5_apertado(&mut self) -> bool {
+        false
+    }
+    /// Esquece teclas que já estavam apertadas (antes de esperar a pessoa).
+    fn zerar_teclas(&mut self) {}
     /// Existe alguma janela aberta com esse título?
     fn existe_janela(&self, _titulo: &str) -> bool {
         false
@@ -506,7 +543,14 @@ pub struct Controle {
     pub pausado: AtomicBool,
     /// Grupo (base 0) em andamento — para retomar depois.
     pub grupo_atual: AtomicUsize,
+    /// Resposta da tela durante uma pausa do vigia: 1 = continuar daqui, 2 = próximo.
+    pub resposta: std::sync::atomic::AtomicU8,
+    /// Janela desconhecida vista na frente (id) e há quantos passos.
+    vigia: std::sync::Mutex<(usize, u32, Option<Instant>)>,
 }
+
+pub const RESPOSTA_CONTINUAR: u8 = 1;
+pub const RESPOSTA_PROXIMO: u8 = 2;
 
 #[derive(Clone, Debug)]
 pub enum Evento {
@@ -522,6 +566,12 @@ pub enum Evento {
         titulo: String,
         motivo: String,
     },
+    /// O vigia pausou: apareceu esta tela. Espera a pessoa (F5 = próximo, Pause = continuar).
+    Bloqueio {
+        janela: String,
+    },
+    /// Ainda esperando a pessoa (toca o alarme de novo).
+    Lembrete,
     Passo(String),
     Pausado(bool),
     Fim {
@@ -550,6 +600,8 @@ pub struct Execucao<'a> {
 
 enum Interrupcao {
     Parar(String),
+    /// A pessoa resolveu uma tela travada e mandou seguir para o próximo grupo.
+    PularGrupo(String),
 }
 
 impl Execucao<'_> {
@@ -575,7 +627,114 @@ impl Execucao<'_> {
                 let _ = self.eventos.send(Evento::Pausado(false));
             }
         }
+        self.vigiar_telas(d, false)?;
         Ok(())
+    }
+
+    /// Vigia: telas que travam. Entre passos sempre confere; durante as esperas,
+    /// no máximo a cada 250 ms (para não pesar).
+    fn vigiar_telas(&self, d: &mut dyn Dispositivo, sempre: bool) -> Result<(), Interrupcao> {
+        let vg = &self.roteiro.vigia;
+        if !vg.ativo || vg.titulos.is_empty() {
+            return Ok(());
+        }
+        let vez = {
+            let mut st = self.controle.vigia.lock().unwrap();
+            let agora = Instant::now();
+            let ok = sempre
+                || st
+                    .2
+                    .map(|t| agora.duration_since(t) >= Duration::from_millis(250))
+                    .unwrap_or(true);
+            if ok {
+                st.2 = Some(agora);
+            }
+            ok
+        };
+        if vez {
+            if let Some(t) = vg.titulos.iter().find(|t| !t.trim().is_empty() && d.existe_janela(t)) {
+                self.esperar_pessoa(d, format!("apareceu a tela \"{t}\""))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Vigia: conta há quantos passos a mesma janela desconhecida está na frente.
+    fn vigiar_desconhecida(&self, d: &mut dyn Dispositivo) -> Result<(), Interrupcao> {
+        let vg = &self.roteiro.vigia;
+        if !vg.ativo || vg.passos_desconhecida == 0 {
+            return Ok(());
+        }
+        let Some(j) = d.janela_ativa() else {
+            let mut st = self.controle.vigia.lock().unwrap();
+            st.0 = 0;
+            st.1 = 0;
+            return Ok(());
+        };
+        let conhecida = vg.conhecidas.iter().any(|c| !c.trim().is_empty() && j.corresponde(c, ""));
+        let travou = {
+            let mut st = self.controle.vigia.lock().unwrap();
+            if conhecida {
+                st.0 = 0;
+                st.1 = 0;
+                false
+            } else {
+                if st.0 == j.id {
+                    st.1 += 1;
+                } else {
+                    st.0 = j.id;
+                    st.1 = 1;
+                }
+                st.1 >= vg.passos_desconhecida
+            }
+        };
+        if travou {
+            {
+                let mut st = self.controle.vigia.lock().unwrap();
+                st.1 = 0;
+            }
+            let nome = if j.titulo.trim().is_empty() {
+                "sem título".to_string()
+            } else {
+                j.titulo.clone()
+            };
+            self.esperar_pessoa(d, format!("a janela \"{nome}\" ficou parada na frente"))?;
+        }
+        Ok(())
+    }
+
+    /// Pausa e espera a pessoa: F5 = segue para o próximo grupo; Pause = continua daqui.
+    fn esperar_pessoa(&self, d: &mut dyn Dispositivo, motivo: String) -> Result<(), Interrupcao> {
+        let _ = self.eventos.send(Evento::Bloqueio { janela: motivo.clone() });
+        self.controle.resposta.store(0, Ordering::SeqCst);
+        d.zerar_teclas(); // ignora F5/Pause que já estavam apertadas antes da pausa
+        let mut alarme = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if d.emergencia() || self.controle.parar.load(Ordering::SeqCst) {
+                return Err(Interrupcao::Parar(format!("parado enquanto esperava ({motivo})")));
+            }
+            let resp = self.controle.resposta.swap(0, Ordering::SeqCst);
+            if d.f5_apertado() || resp == RESPOSTA_PROXIMO {
+                let _ = self.eventos.send(Evento::Pausado(false));
+                std::thread::sleep(Duration::from_millis(800));
+                return Err(Interrupcao::PularGrupo(format!(
+                    "pausou: {motivo} — você resolveu e mandou seguir (F5)"
+                )));
+            }
+            if d.pause_apertado() || resp == RESPOSTA_CONTINUAR {
+                let _ = self.eventos.send(Evento::Pausado(false));
+                return Ok(());
+            }
+            if alarme.elapsed() >= Duration::from_secs(30) {
+                let _ = self.eventos.send(Evento::Lembrete);
+                alarme = Instant::now();
+            }
+            #[cfg(test)]
+            if alarme.elapsed() >= Duration::from_secs(5) {
+                return Err(Interrupcao::Parar("teste: ninguém respondeu".into()));
+            }
+        }
     }
 
     fn esperar(&self, d: &mut dyn Dispositivo, segundos: f32) -> Result<(), Interrupcao> {
@@ -595,6 +754,8 @@ impl Execucao<'_> {
         let (w, h) = d.tela();
         for p in passos {
             self.checar(d)?;
+            self.vigiar_telas(d, true)?;
+            self.vigiar_desconhecida(d)?;
             let desc = match &p.acao {
                 Acao::Clicar { ponto, duplo, direito } => {
                     let pt = self
@@ -733,25 +894,36 @@ impl Execucao<'_> {
                     titulo: g.titulo.clone(),
                 });
                 let gv: [&Vars; 2] = [&g.vars, &self.lote.globais];
-                let mut pulo = self.rodar_bloco(d, &self.roteiro.grupo, &gv)?;
-                if pulo.is_none() {
+                // Some((motivo, rodar "ao pular")) = grupo pulado
+                let resultado = (|| -> Result<Option<(String, bool)>, Interrupcao> {
+                    if let Some(m) = self.rodar_bloco(d, &self.roteiro.grupo, &gv)? {
+                        return Ok(Some((m, true)));
+                    }
                     for it in &g.itens {
-                        pulo = self.rodar_bloco(d, &self.roteiro.item, &[it, &g.vars, &self.lote.globais])?;
-                        if pulo.is_some() {
-                            break;
+                        if let Some(m) = self.rodar_bloco(d, &self.roteiro.item, &[it, &g.vars, &self.lote.globais])? {
+                            return Ok(Some((m, true)));
                         }
                     }
-                }
-                if pulo.is_none() {
-                    pulo = self.rodar_bloco(d, &self.roteiro.fechamento, &gv)?;
-                }
+                    Ok(self.rodar_bloco(d, &self.roteiro.fechamento, &gv)?.map(|m| (m, true)))
+                })();
+                let pulo = match resultado {
+                    Ok(p) => p,
+                    // a pessoa já deixou o WinThor pronto (apertou F5): não roda o "ao pular"
+                    Err(Interrupcao::PularGrupo(m)) => Some((m, false)),
+                    Err(e) => return Err(e),
+                };
                 match pulo {
                     None => {
                         concluidos += 1;
                         let _ = self.eventos.send(Evento::GrupoConcluido);
                     }
-                    Some(motivo) => {
-                        self.rodar_bloco(d, &self.roteiro.ao_pular, &gv)?;
+                    Some((motivo, limpar)) => {
+                        if limpar {
+                            match self.rodar_bloco(d, &self.roteiro.ao_pular, &gv) {
+                                Ok(_) | Err(Interrupcao::PularGrupo(_)) => {}
+                                Err(e) => return Err(e),
+                            }
+                        }
                         pulados += 1;
                         let _ = self.eventos.send(Evento::GrupoPulado {
                             indice: gi,
@@ -768,7 +940,7 @@ impl Execucao<'_> {
         })();
         let _ = match r {
             Ok(()) => self.eventos.send(Evento::Fim { concluidos, pulados }),
-            Err(Interrupcao::Parar(motivo)) => self.eventos.send(Evento::Parado {
+            Err(Interrupcao::Parar(motivo)) | Err(Interrupcao::PularGrupo(motivo)) => self.eventos.send(Evento::Parado {
                 motivo,
                 concluidos,
                 pulados,
@@ -825,7 +997,7 @@ fn colar(t: &str) -> Acao {
 
 /// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
 /// atualiza o roteiro salvo e mantém os pontos já capturados).
-pub const VERSAO_316: u32 = 3;
+pub const VERSAO_316: u32 = 4;
 
 /// Título da janela do pedido na 316 (vem com as letras espaçadas).
 const JANELA_PEDIDO: &str = "TELEMARKETING";
@@ -914,6 +1086,7 @@ pub fn roteiro_316() -> Roteiro {
             pn(tecla("F9"), 2.0, "novo pedido"),
         ],
         ao_pular: vec![pn(tecla("F5"), 2.0, "limpa a tela para o próximo cliente")],
+        vigia: Vigia::padrao_316(),
     }
 }
 
@@ -982,6 +1155,7 @@ pub fn roteiro_399() -> Roteiro {
         ],
         fechamento: vec![],
         ao_pular: vec![],
+        vigia: Vigia::default(),
     }
 }
 
@@ -1108,6 +1282,7 @@ mod tests {
         d.aviso_no_pedido(Janela {
             titulo: "Atenção".into(),
             textos: vec!["Cliente possui pedidos em aberto".into()],
+            id: 0,
         });
         // o 222 não abre o pedido: aparece o aviso da duplicata
         d.bloquear(
@@ -1115,6 +1290,7 @@ mod tests {
             Janela {
                 titulo: "Atenção".into(),
                 textos: vec!["OK".into(), "Venda para este cliente não pode ser realizada.".into()],
+                id: 0,
             },
         );
         ex.rodar(&mut d);
@@ -1164,17 +1340,75 @@ mod tests {
         let j = Janela {
             titulo: "Atenção".into(),
             textos: vec!["O cliente possui duplicata(s) vencida(s)".into()],
+            id: 0,
         };
         assert!(j.corresponde("atencao", ""));
         let pedido = Janela {
             titulo: "316 - Digitar Pedido de Venda - T E L E M A R K E T I N G".into(),
             textos: vec![],
+            id: 0,
         };
         assert!(pedido.corresponde("TELEMARKETING", ""));
         assert!(pedido.corresponde("digitar pedido", ""));
         assert!(j.corresponde("Atenção", "duplicata"));
         assert!(!j.corresponde("Confirmação", ""));
         assert!(!j.corresponde("Atenção", "limite de crédito"));
+    }
+
+    /// Tela de bloqueio de crédito ao gravar: o vigia pausa, a pessoa resolve e
+    /// aperta F5, e o Cascata segue para o próximo cliente sem mandar o F5 dele.
+    #[test]
+    fn vigia_pausa_e_segue_com_f5() {
+        let mut lote = Lote::default();
+        for cli in ["111", "222", "333"] {
+            let mut g = Grupo {
+                titulo: cli.into(),
+                ..Default::default()
+            };
+            g.vars.insert("cliente".into(), cli.into());
+            let mut it = Vars::new();
+            it.insert("produto".into(), "7227".into());
+            g.itens.push(it);
+            lote.grupos.push(g);
+        }
+        let mut r = roteiro_316();
+        r.espera_inicial = 0.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ex = Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            limite: None,
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let mut d = entrada::Simulado::new(1920, 1080);
+        d.travar_ao_gravar("222", "Bloqueios do Pedido de venda.");
+        d.pessoa_aperta_f5 = true;
+        ex.rodar(&mut d);
+        let eventos: Vec<Evento> = rx.try_iter().collect();
+        assert!(eventos
+            .iter()
+            .any(|e| matches!(e, Evento::Bloqueio { janela } if janela.contains("Bloqueios do Pedido"))));
+        assert!(
+            eventos.iter().any(|e| matches!(
+                e,
+                Evento::Fim {
+                    concluidos: 2,
+                    pulados: 1
+                }
+            )),
+            "{eventos:?}"
+        );
+        let log = d.registro.join(" | ");
+        let depois = &log[log.find("pessoa resolveu").unwrap()..];
+        // o próximo passo é o cliente 333, sem o F5 do "ao pular"
+        assert!(
+            depois.starts_with("pessoa resolveu e apertou F5 | clique (632,303)"),
+            "{depois}"
+        );
+        assert!(depois.contains("digitar 333"));
     }
 
     #[test]

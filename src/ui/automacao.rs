@@ -57,6 +57,12 @@ impl ConfigAuto {
         if self.versao_316 >= au::VERSAO_316 {
             return false;
         }
+        if self.versao_316 == 3 {
+            // da 1.3.x para cá só entrou o vigia de telas: mantém o roteiro como está
+            self.r316.vigia = au::Vigia::padrao_316();
+            self.versao_316 = au::VERSAO_316;
+            return true;
+        }
         let antigo = self.r316.clone();
         let mut novo = au::roteiro_316();
         for pt in novo.pontos.iter_mut() {
@@ -97,6 +103,8 @@ pub struct Rodando {
     pub atual: Option<(usize, String)>,
     pub concluidos: usize,
     pub pulados: Vec<(usize, String, String)>,
+    /// O vigia pausou por causa desta tela (esperando a pessoa).
+    pub bloqueio: Option<String>,
     pub contagem: u32,
     pub pausado: bool,
     pub passos: Vec<String>,
@@ -129,6 +137,10 @@ pub struct EstadoAuto {
     /// Captura de janela: (rotina, bloco, passo, instante).
     pub captura_janela: Option<(Rotina, Bloco, usize, f64)>,
     pub janela_lida: Option<Janela>,
+    /// Captura de janela para o vigia: (rotina, instante).
+    pub captura_vigia: Option<(Rotina, f64)>,
+    pub novo_vigia: String,
+    pub nova_conhecida: String,
 }
 
 const SEGUNDOS_CAPTURA: f64 = 5.0;
@@ -258,6 +270,29 @@ impl CascataApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
 
+        // captura de janela para o vigia
+        if let Some((r, t0)) = self.auto.captura_vigia {
+            let agora = ctx.input(|x| x.time);
+            if agora - t0 >= SEGUNDOS_CAPTURA {
+                self.auto.captura_vigia = None;
+                match entrada::janela_em_foco() {
+                    Some(j) if !j.titulo.trim().is_empty() => {
+                        let t = j.titulo.trim().trim_end_matches('.').to_string();
+                        let vg = &mut self.roteiro_mut(r).vigia;
+                        if !vg.titulos.contains(&t) {
+                            vg.titulos.push(t.clone());
+                        }
+                        vg.ativo = true;
+                        self.notificar(format!("Tela \"{t}\" adicionada ao vigia"));
+                    }
+                    Some(_) => self.notificar("Essa janela não tem título — digite um pedaço do nome dela"),
+                    None => self.notificar("A captura de janela só funciona no Windows"),
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
         // execução
         let Some(run) = &mut self.auto.rodando else { return };
         let mut fim: Option<(bool, String)> = None;
@@ -269,14 +304,24 @@ impl CascataApp {
                     run.total = total;
                 }
                 Evento::GrupoConcluido => run.concluidos += 1,
-                Evento::GrupoPulado { indice, titulo, motivo } => run.pulados.push((indice + 1, titulo, motivo)),
+                Evento::GrupoPulado { indice, titulo, motivo } => {
+                    run.bloqueio = None;
+                    run.pulados.push((indice + 1, titulo, motivo))
+                }
+                Evento::Bloqueio { janela } => run.bloqueio = Some(janela),
+                Evento::Lembrete => {}
                 Evento::Passo(t) => {
                     run.passos.push(t);
                     if run.passos.len() > 200 {
                         run.passos.drain(0..50);
                     }
                 }
-                Evento::Pausado(p) => run.pausado = p,
+                Evento::Pausado(p) => {
+                    run.pausado = p;
+                    if !p {
+                        run.bloqueio = None;
+                    }
+                }
                 Evento::Fim { concluidos, pulados } => {
                     let extra = if pulados > 0 {
                         format!(" {} pulado(s) — veja a lista abaixo.", milhar(pulados))
@@ -359,6 +404,7 @@ impl CascataApp {
                     match &ev {
                         Evento::GrupoConcluido => au::sons::tocar(au::sons::Som::Ok),
                         Evento::GrupoPulado { .. } => au::sons::tocar(au::sons::Som::Alerta),
+                        Evento::Bloqueio { .. } | Evento::Lembrete => au::sons::tocar(au::sons::Som::Alerta),
                         Evento::Parado { .. } => au::sons::tocar(au::sons::Som::Alerta),
                         Evento::Fim { pulados, .. } => au::sons::tocar(if *pulados > 0 {
                             au::sons::Som::Alerta
@@ -405,6 +451,7 @@ impl CascataApp {
             atual: None,
             concluidos: 0,
             pulados: vec![],
+            bloqueio: None,
             contagem: 0,
             pausado: false,
             passos: vec![],
@@ -515,6 +562,8 @@ impl CascataApp {
         self.pontos(ui, r);
         ui.add_space(10.0);
         self.editor(ui, r);
+        ui.add_space(10.0);
+        self.vigia(ui, r);
         ui.add_space(10.0);
         self.executar(ui, &ctx, r);
     }
@@ -1242,6 +1291,107 @@ impl CascataApp {
         });
     }
 
+    fn vigia(&mut self, ui: &mut Ui, r: Rotina) {
+        let p = self.p();
+        let agora = ui.ctx().input(|x| x.time);
+        let captura = self.auto.captura_vigia;
+        let mut pedir_captura = false;
+        let mut novo = std::mem::take(&mut self.auto.novo_vigia);
+        let mut nova_conhecida = std::mem::take(&mut self.auto.nova_conhecida);
+        let vg = &mut self.roteiro_mut(r).vigia;
+        cartao(ui, &p, |ui| {
+            ui.set_width(ui.available_width());
+            titulo_secao(ui, &p, "Vigia de telas");
+            ui.checkbox(
+                &mut vg.ativo,
+                "Pausar a digitação quando aparecer uma tela que trava o WinThor",
+            );
+            ui.label(
+                RichText::new(
+                    "Quando pausar, o Cascata toca o alarme (de novo a cada 30 s). Resolva no WinThor, deixe na tela de selecionar cliente e aperte F5: ele segue para o próximo cliente e marca este na lista para conferir. Se preferir continuar de onde parou, aperte Pause.",
+                )
+                .size(12.5)
+                .color(p.fraco),
+            );
+            ui.add_enabled_ui(vg.ativo, |ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Telas que pausam (o título contém):").strong());
+                let mut remover = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (i, t) in vg.titulos.iter().enumerate() {
+                        widgets::pilula(ui, t, p.aviso);
+                        if ui.small_button("🗑").on_hover_text("tirar da lista").clicked() {
+                            remover = Some(i);
+                        }
+                        ui.add_space(6.0);
+                    }
+                });
+                if let Some(i) = remover {
+                    vg.titulos.remove(i);
+                }
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut novo)
+                            .hint_text("ex.: Bloqueios do Pedido")
+                            .desired_width(220.0),
+                    );
+                    if ui.button("+ adicionar").clicked() && !novo.trim().is_empty() {
+                        vg.titulos.push(novo.trim().to_string());
+                        novo.clear();
+                    }
+                    match captura {
+                        Some((cr, t0)) if cr == r => {
+                            let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
+                            ui.label(RichText::new(format!("deixe a tela na frente… {falta:.0}")).color(p.aviso));
+                        }
+                        _ => {
+                            if ui
+                                .button("🔍 Capturar tela")
+                                .on_hover_text("Abra a tela no WinThor: em 5 s o Cascata lê o título dela e adiciona à lista")
+                                .clicked()
+                            {
+                                pedir_captura = true;
+                            }
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label("Pausar também se uma janela desconhecida ficar na frente por");
+                    ui.add(egui::DragValue::new(&mut vg.passos_desconhecida).range(0..=50));
+                    ui.label(RichText::new("passos seguidos (0 = não)").color(p.fraco));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Janelas normais, que nunca pausam:").color(p.fraco));
+                    let mut tirar = None;
+                    for (i, t) in vg.conhecidas.iter().enumerate() {
+                        widgets::pilula(ui, t, p.ok);
+                        if ui.small_button("🗑").clicked() {
+                            tirar = Some(i);
+                        }
+                    }
+                    if let Some(i) = tirar {
+                        vg.conhecidas.remove(i);
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut nova_conhecida)
+                            .hint_text("título contém…")
+                            .desired_width(150.0),
+                    );
+                    if ui.small_button("+").clicked() && !nova_conhecida.trim().is_empty() {
+                        vg.conhecidas.push(nova_conhecida.trim().to_string());
+                        nova_conhecida.clear();
+                    }
+                });
+            });
+        });
+        self.auto.novo_vigia = novo;
+        self.auto.nova_conhecida = nova_conhecida;
+        if pedir_captura {
+            self.auto.captura_vigia = Some((r, agora));
+        }
+    }
+
     fn exportar_config(&mut self) {
         let Some(arq) = salvar_json(&self.cfg.pasta) else { return };
         match serde_json::to_string_pretty(&self.cfg.auto) {
@@ -1356,6 +1506,26 @@ impl CascataApp {
                     "Cadastrando metas · 399"
                 },
             );
+            if let Some(b) = &run.bloqueio {
+                widgets::aviso(
+                    ui,
+                    &p,
+                    p.aviso,
+                    "⏸",
+                    &format!(
+                        "Pausado: {b}. Resolva no WinThor e deixe na tela de selecionar cliente. Depois aperte F5 para seguir para o próximo cliente, ou Pause para continuar de onde parou."
+                    ),
+                );
+                ui.horizontal(|ui| {
+                    if widgets::botao_primario(ui, &p, "⏭  Próximo cliente (F5)").clicked() {
+                        run.controle.resposta.store(au::RESPOSTA_PROXIMO, Ordering::SeqCst);
+                    }
+                    if ui.button("▶ Continuar daqui (Pause)").clicked() {
+                        run.controle.resposta.store(au::RESPOSTA_CONTINUAR, Ordering::SeqCst);
+                    }
+                });
+                ui.add_space(6.0);
+            }
             if run.contagem > 0 {
                 ui.label(widgets::forte(format!("Começa em {} s — abra o WinThor agora", run.contagem), 24.0).color(p.aviso));
             } else if run.pausado {

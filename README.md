@@ -77,6 +77,7 @@ Em **Extras → Digitação automática**, o Cascata digita no WinThor sozinho, 
 - **Segurança** — **F12** ou mouse no **canto superior esquerdo** para na hora; **Pause** pausa e continua. Se parar no meio, o app já sugere de qual pedido continuar.
 - **Simular** — mostra a sequência exata de ações dos dois primeiros pedidos sem tocar no mouse.
 - **Clientes recusados** — o passo *Se aparecer janela* detecta avisos do WinThor (ex.: "Atenção — duplicata vencida há mais de 45 dias"), fecha o aviso, limpa a tela e segue para o próximo cliente; no fim aparece a lista dos pulados para copiar.
+- **Vigia de telas** — se aparecer uma tela que trava o WinThor (ex.: *Bloqueios do Pedido de venda*, por limite de crédito) ou uma janela desconhecida ficar parada na frente, a digitação pausa e o alarme toca; a pessoa resolve e aperta **F5** para seguir para o próximo cliente (ou **Pause** para continuar de onde parou).
 - **Janela na frente** — o passo *Focar janela* garante que a tela do pedido está na frente antes de digitar.
 - **Sons** — um bipe a cada pedido digitado e um alarme quando um pedido é pulado ou a digitação para; dá para deixar rodando sozinho.
 - **Outro PC** — *Exportar configuração* salva roteiros e pontos num arquivo `.json`; no outro PC é só *Importar* e recapturar os pontos se a resolução for diferente.

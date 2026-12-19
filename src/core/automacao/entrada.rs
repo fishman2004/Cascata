@@ -16,6 +16,11 @@ pub struct Simulado {
     aviso_pedido: Option<Janela>,
     /// Títulos das janelas abertas.
     abertas: Vec<String>,
+    /// Cliente que, ao gravar (F2), abre uma tela que trava (ex.: bloqueio de crédito).
+    trava_ao_gravar: Option<(String, String)>,
+    ultimo_digitado: Vec<String>,
+    /// A "pessoa" aperta F5 quando a digitação pausar.
+    pub pessoa_aperta_f5: bool,
 }
 
 impl Simulado {
@@ -29,6 +34,9 @@ impl Simulado {
             janela: None,
             aviso_pedido: None,
             abertas: vec!["316 - Digitar Pedido de Venda".into()],
+            trava_ao_gravar: None,
+            ultimo_digitado: vec![],
+            pessoa_aperta_f5: false,
         }
     }
     /// Quando `texto` (o cliente) for digitado, no F10 a janela `j` aparece no
@@ -36,6 +44,11 @@ impl Simulado {
     #[allow(dead_code)]
     pub fn bloquear(&mut self, texto: &str, j: Janela) {
         self.bloqueios.push((texto.to_string(), j));
+    }
+    /// Ao gravar (F2) o pedido do `cliente`, abre a tela `titulo` (que trava).
+    #[allow(dead_code)]
+    pub fn travar_ao_gravar(&mut self, cliente: &str, titulo: &str) {
+        self.trava_ao_gravar = Some((cliente.to_string(), titulo.to_string()));
     }
     /// Aviso comum que aparece junto com a tela do pedido em todo F10.
     #[allow(dead_code)]
@@ -54,6 +67,7 @@ impl Dispositivo for Simulado {
     }
     fn digitar(&mut self, texto: &str) {
         self.registro.push(format!("digitar {texto}"));
+        self.ultimo_digitado.push(texto.to_string());
         if let Some((_, j)) = self.bloqueios.iter().find(|(t, _)| t == texto) {
             self.pendente = Some(j.clone());
         }
@@ -78,6 +92,13 @@ impl Dispositivo for Simulado {
         } else if a.tecla == 0x78 {
             // F9: fecha o pedido
             self.abertas.retain(|t| !t.contains("T E L E"));
+        } else if a.tecla == 0x71 {
+            // F2: grava — pode abrir uma tela que trava
+            if let Some((cli, tit)) = &self.trava_ao_gravar {
+                if self.ultimo_digitado.iter().any(|t| t == cli) && !self.abertas.contains(tit) {
+                    self.abertas.push(tit.clone());
+                }
+            }
         }
     }
     fn janela_ativa(&self) -> Option<Janela> {
@@ -90,6 +111,22 @@ impl Dispositivo for Simulado {
     fn existe_janela(&self, titulo: &str) -> bool {
         let t = super::normalizar(titulo);
         self.abertas.iter().any(|a| super::normalizar(a).contains(&t))
+    }
+    fn f5_apertado(&mut self) -> bool {
+        // a pessoa resolve a tela, fecha o pedido e aperta F5
+        let travada = self
+            .trava_ao_gravar
+            .as_ref()
+            .map(|(_, t)| self.abertas.contains(t))
+            .unwrap_or(false);
+        if self.pessoa_aperta_f5 && travada {
+            let t = self.trava_ao_gravar.as_ref().unwrap().1.clone();
+            self.abertas.retain(|a| *a != t && !a.contains("T E L E"));
+            self.ultimo_digitado.clear();
+            self.registro.push("pessoa resolveu e apertou F5".into());
+            return true;
+        }
+        false
     }
 }
 
@@ -167,6 +204,7 @@ mod win {
 
     pub struct Windows {
         pause_antes: bool,
+        f5_antes: bool,
     }
 
     impl Windows {
@@ -176,7 +214,10 @@ mod win {
                 GetAsyncKeyState(VK_F12 as i32);
                 GetAsyncKeyState(VK_PAUSE as i32);
             }
-            Windows { pause_antes: false }
+            Windows {
+                pause_antes: false,
+                f5_antes: false,
+            }
         }
     }
 
@@ -360,6 +401,22 @@ mod win {
             Some(true)
         }
 
+        fn zerar_teclas(&mut self) {
+            unsafe {
+                GetAsyncKeyState(0x74);
+                GetAsyncKeyState(VK_PAUSE as i32);
+                self.f5_antes = GetAsyncKeyState(0x74) as u16 & 0x8000 != 0;
+                self.pause_antes = GetAsyncKeyState(VK_PAUSE as i32) as u16 & 0x8000 != 0;
+            }
+        }
+
+        fn f5_apertado(&mut self) -> bool {
+            let agora = unsafe { GetAsyncKeyState(0x74) } as u16 & 0x8000 != 0;
+            let borda = agora && !self.f5_antes;
+            self.f5_antes = agora;
+            borda
+        }
+
         fn pause_apertado(&mut self) -> bool {
             let agora = unsafe { GetAsyncKeyState(VK_PAUSE as i32) } as u16 & 0x8000 != 0;
             let borda = agora && !self.pause_antes;
@@ -410,7 +467,11 @@ mod win {
         unsafe {
             EnumChildWindows(h, Some(coletar), &mut textos as *mut Vec<String> as LPARAM);
         }
-        Some(Janela { titulo, textos })
+        Some(Janela {
+            titulo,
+            textos,
+            id: h as usize,
+        })
     }
 
     unsafe extern "system" fn juntar(h: HWND, l: LPARAM) -> windows_sys::core::BOOL {
