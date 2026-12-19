@@ -166,6 +166,18 @@ pub struct Vigia {
 /// Tela de impressão que o WinThor abre se o "imprimir pedido?" for confirmado.
 pub const TELA_IMPRESSAO: (&str, &str) = ("Emitir Pedido de Venda", "Alt+F");
 
+/// Pergunta "Confirma a impressão?" depois de gravar o pedido: responde Não.
+/// Formato "título | texto": só vale para a janela "Confirmação" que fala de impressão.
+pub const CONFIRMA_IMPRESSAO: (&str, &str) = ("Confirmação | impressão", "Seta direita, Enter");
+
+/// Separa uma regra do vigia "título | texto" em (título, texto).
+pub fn separar_regra(regra: &str) -> (String, String) {
+    match regra.split_once('|') {
+        Some((t, x)) => (t.trim().to_string(), x.trim().to_string()),
+        None => (regra.trim().to_string(), String::new()),
+    }
+}
+
 impl Vigia {
     pub fn padrao_316() -> Self {
         Vigia {
@@ -173,7 +185,10 @@ impl Vigia {
             titulos: vec!["Bloqueios do Pedido".into()],
             conhecidas: vec!["Digitar Pedido de Venda".into()],
             passos_desconhecida: 4,
-            fechar: vec![(TELA_IMPRESSAO.0.into(), TELA_IMPRESSAO.1.into())],
+            fechar: vec![
+                (CONFIRMA_IMPRESSAO.0.into(), CONFIRMA_IMPRESSAO.1.into()),
+                (TELA_IMPRESSAO.0.into(), TELA_IMPRESSAO.1.into()),
+            ],
         }
     }
 }
@@ -241,7 +256,7 @@ impl Roteiro {
                                 i + 1
                             ));
                         }
-                        if !tecla.trim().is_empty() && Atalho::ler(tecla).is_err() {
+                        if !tecla.trim().is_empty() && Atalho::sequencia(tecla).is_err() {
                             v.push(format!("{} · passo {}: tecla \"{tecla}\" inválida", nome_bloco(b), i + 1));
                         }
                     }
@@ -305,6 +320,19 @@ pub struct Atalho {
 }
 
 impl Atalho {
+    /// Uma ou mais teclas separadas por vírgula: "Seta direita, Enter".
+    pub fn sequencia(texto: &str) -> Result<Vec<Atalho>, String> {
+        let v = texto
+            .split(',')
+            .filter(|s| !s.trim().is_empty())
+            .map(Atalho::ler)
+            .collect::<Result<Vec<_>, _>>()?;
+        if v.is_empty() {
+            return Err("tecla vazia".into());
+        }
+        Ok(v)
+    }
+
     /// "Enter", "F10", "Alt+O", "Ctrl+V", "Shift+Tab", "Seta abaixo"...
     pub fn ler(texto: &str) -> Result<Atalho, String> {
         let mut a = Atalho {
@@ -665,18 +693,36 @@ impl Execucao<'_> {
         };
         if vez {
             // 1) telas que ele mesmo fecha (ex.: a 317 de impressão)
-            for (t, tecla) in &vg.fechar {
-                if t.trim().is_empty() || !d.existe_janela(t) {
+            for (regra, tecla) in &vg.fechar {
+                let (t, texto) = separar_regra(regra);
+                if t.is_empty() && texto.is_empty() {
                     continue;
                 }
-                let atalho = Atalho::ler(tecla).map_err(Interrupcao::Parar)?;
+                // "título | texto": só a janela da frente (ex.: a pergunta de
+                // impressão), conferindo o texto; só título: qualquer janela aberta
+                let aberta = |d: &dyn Dispositivo| {
+                    if texto.is_empty() {
+                        d.existe_janela(&t)
+                    } else {
+                        d.janela_ativa().map(|j| j.corresponde(&t, &texto)).unwrap_or(false)
+                    }
+                };
+                if !aberta(&*d) {
+                    continue;
+                }
+                let teclas = Atalho::sequencia(tecla).map_err(Interrupcao::Parar)?;
                 let mut fechou = false;
                 for _ in 0..3 {
-                    d.focar(t);
-                    std::thread::sleep(Duration::from_millis(300));
-                    d.tecla(&atalho);
-                    std::thread::sleep(Duration::from_millis(1000));
-                    if !d.existe_janela(t) {
+                    if texto.is_empty() {
+                        d.focar(&t);
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                    for a in &teclas {
+                        d.tecla(a);
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    std::thread::sleep(Duration::from_millis(750));
+                    if !aberta(&*d) {
                         fechou = true;
                         break;
                     }
@@ -684,7 +730,7 @@ impl Execucao<'_> {
                 if fechou {
                     let _ = self
                         .eventos
-                        .send(Evento::Passo(format!("Tela \"{t}\" apareceu — fechada com {tecla}")));
+                        .send(Evento::Passo(format!("Tela \"{regra}\" apareceu — respondida com {tecla}")));
                 } else {
                     self.esperar_pessoa(d, format!("a tela \"{t}\" não fechou com {tecla}"))?;
                 }
@@ -868,8 +914,13 @@ impl Execucao<'_> {
                     match achou {
                         Some(j) => {
                             if !tecla.trim().is_empty() {
-                                let a = Atalho::ler(tecla).map_err(Interrupcao::Parar)?;
-                                d.tecla(&a);
+                                let teclas = Atalho::sequencia(tecla).map_err(Interrupcao::Parar)?;
+                                for (i, a) in teclas.iter().enumerate() {
+                                    if i > 0 {
+                                        std::thread::sleep(Duration::from_secs_f32((0.3 * self.velocidade).max(0.0)));
+                                    }
+                                    d.tecla(a);
+                                }
                             }
                             let motivo = j.resumo();
                             let _ = self.eventos.send(Evento::Passo(format!(
@@ -1027,6 +1078,24 @@ fn clicar(ponto: &str) -> Acao {
         direito: false,
     }
 }
+/// Espera o "Confirma a impressão?" (o WinThor pode demorar para gravar) e
+/// responde Não. Se não aparecer, segue — o vigia responde quando ela vier.
+pub fn pergunta_impressao() -> Passo {
+    let (titulo, texto) = separar_regra(CONFIRMA_IMPRESSAO.0);
+    Passo {
+        acao: Acao::SeJanela {
+            titulo,
+            texto,
+            espera_max: 45.0,
+            tecla: CONFIRMA_IMPRESSAO.1.into(),
+            pular: false,
+            sem_janela: String::new(),
+        },
+        espera: 2.0,
+        nota: "não imprimir o pedido".into(),
+    }
+}
+
 fn tecla(t: &str) -> Acao {
     Acao::Tecla {
         tecla: t.into(),
@@ -1051,7 +1120,7 @@ fn colar(t: &str) -> Acao {
 
 /// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
 /// atualiza o roteiro salvo e mantém os pontos já capturados).
-pub const VERSAO_316: u32 = 6;
+pub const VERSAO_316: u32 = 7;
 
 /// Título da janela do pedido na 316 (vem com as letras espaçadas).
 const JANELA_PEDIDO: &str = "TELEMARKETING";
@@ -1135,9 +1204,8 @@ pub fn roteiro_316() -> Roteiro {
             p(tecla("Enter"), 2.0),
             p(tecla("Enter"), 4.0),
             p(tecla("Alt+O"), 3.0),
-            pn(clicar("limite_credito"), 16.0, "aviso de limite de crédito"),
-            p(tecla("Seta direita"), 2.0),
-            p(tecla("Enter"), 2.0),
+            pn(clicar("limite_credito"), 2.0, "aviso de limite de crédito"),
+            pergunta_impressao(),
             pn(tecla("F9"), 2.0, "novo pedido"),
         ],
         ao_pular: vec![pn(tecla("F5"), 2.0, "limpa a tela para o próximo cliente")],
@@ -1566,6 +1634,75 @@ mod tests {
             !log[i..j].contains("digitar 1 ") && !log[i..j].contains("digitar 60"),
             "{}",
             &log[i..j]
+        );
+    }
+
+    fn lote_simples(clientes: &[&str]) -> Lote {
+        let mut lote = Lote::default();
+        for cli in clientes {
+            let mut g = Grupo {
+                titulo: cli.to_string(),
+                ..Default::default()
+            };
+            g.vars.insert("cliente".into(), cli.to_string());
+            g.vars.insert("rca".into(), "60".into());
+            g.itens.push(Vars::new());
+            lote.grupos.push(g);
+        }
+        lote.globais.insert("tv".into(), "1".into());
+        lote
+    }
+
+    /// "Confirma a impressão?" — na hora certa ou atrasada (o WinThor demorou
+    /// para gravar): sempre responde Não e segue, sem pausar.
+    #[test]
+    fn nunca_imprime_o_pedido() {
+        for atraso in [4, 5, 6, 7, 9] {
+            let lote = lote_simples(&["111", "222", "333"]);
+            let mut r = roteiro_316();
+            r.espera_inicial = 0.0;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let ex = Execucao {
+                roteiro: &r,
+                lote: &lote,
+                inicio: 0,
+                velocidade: 0.0,
+                limite: None,
+                controle: Arc::new(Controle::default()),
+                eventos: tx,
+            };
+            let mut d = entrada::Simulado::new(1920, 1080);
+            d.confirmacao_impressao(atraso);
+            ex.rodar(&mut d);
+            let eventos: Vec<Evento> = rx.try_iter().collect();
+            assert_eq!(d.impressos, 0, "atraso {atraso}: imprimiu");
+            // com atraso grande, a pergunta do último pedido só aparece depois do fim da lista
+            let respondidas = d.registro.iter().filter(|l| *l == "não imprimiu").count();
+            assert!(
+                respondidas == 3 || (atraso >= 5 && respondidas == 2),
+                "atraso {atraso}: {respondidas}"
+            );
+            assert!(
+                !eventos.iter().any(|e| matches!(e, Evento::Bloqueio { .. })),
+                "atraso {atraso}: {eventos:?}"
+            );
+            assert!(
+                eventos.iter().any(|e| matches!(e, Evento::Fim { concluidos: 3, .. })),
+                "atraso {atraso}: {eventos:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sequencia_de_teclas() {
+        let v = Atalho::sequencia("Seta direita, Enter").unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].tecla, 0x27);
+        assert_eq!(v[1].tecla, 0x0D);
+        assert!(Atalho::sequencia(" , ").is_err());
+        assert_eq!(
+            separar_regra("Confirmação | impressão"),
+            ("Confirmação".to_string(), "impressão".to_string())
         );
     }
 

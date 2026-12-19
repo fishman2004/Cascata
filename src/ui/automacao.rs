@@ -81,6 +81,24 @@ impl ConfigAuto {
                     }
                 }
             }
+            self.versao_316 = 6;
+        }
+        if self.versao_316 == 6 {
+            // 1.4.4: a pergunta "Confirma a impressão?" é esperada e respondida Não,
+            // mesmo quando o WinThor demora para gravar
+            let (t, k) = au::CONFIRMA_IMPRESSAO;
+            if !self.r316.vigia.fechar.iter().any(|(x, _)| x == t) {
+                self.r316.vigia.fechar.insert(0, (t.into(), k.into()));
+            }
+            let f = &mut self.r316.fechamento;
+            let eh = |p: &au::Passo, nome: &str| matches!(&p.acao, Acao::Tecla { tecla, vezes: 1 } if au::normalizar(tecla) == au::normalizar(nome));
+            if let Some(i) = (0..f.len().saturating_sub(1)).find(|&i| eh(&f[i], "Seta direita") && eh(&f[i + 1], "Enter")) {
+                f.splice(i..i + 2, [au::pergunta_impressao()]);
+                // o tempo fixo antes da pergunta já não é necessário: o passo espera por ela
+                if i > 0 && f[i - 1].espera == 16.0 {
+                    f[i - 1].espera = 2.0;
+                }
+            }
             self.versao_316 = au::VERSAO_316;
             return true;
         }
@@ -145,7 +163,9 @@ impl Rodando {
             atual: Some((6, "294375 · CLIENTE DE EXEMPLO".into())),
             concluidos: 5,
             pulados: vec![(2, "111".into(), "aviso de 45 dias".into())],
-            bloqueio: Some("a tela do pedido (\"TELEMARKETING\") não abriu, então o Cascata parou antes de digitar no lugar errado".into()),
+            bloqueio: Some(
+                "a tela do pedido (\"TELEMARKETING\") não abriu, então o Cascata parou antes de digitar no lugar errado".into(),
+            ),
             contagem: 0,
             pausado: false,
             passos: vec!["Digitar \"294375\"".into(), "Enter".into(), "F10".into()],
@@ -1406,7 +1426,8 @@ impl CascataApp {
                         egui::TextEdit::singleline(&mut novo)
                             .hint_text("título (ex.: Bloqueios do Pedido)")
                             .desired_width(220.0),
-                    );
+                    )
+                    .on_hover_text("Para conferir também o texto da janela: \"título | texto\" (ex.: Confirmação | impressão)");
                     if ui.button("+ pausar nela").clicked() && !novo.trim().is_empty() {
                         vg.titulos.push(novo.trim().to_string());
                         novo.clear();
@@ -1414,13 +1435,13 @@ impl CascataApp {
                     ui.label(RichText::new("ou").color(p.fraco));
                     if ui.button("+ fechar sozinho com").clicked()
                         && !novo.trim().is_empty()
-                        && au::Atalho::ler(&tecla_fechar).is_ok()
+                        && au::Atalho::sequencia(&tecla_fechar).is_ok()
                     {
                         vg.fechar.push((novo.trim().to_string(), tecla_fechar.trim().to_string()));
                         novo.clear();
                     }
                     ui.add(egui::TextEdit::singleline(&mut tecla_fechar).desired_width(60.0))
-                        .on_hover_text("Tecla que fecha a tela: Alt + a letra sublinhada do botão Fechar, Esc...");
+                        .on_hover_text("Tecla que fecha a tela: Alt + a letra sublinhada do botão Fechar, Esc... Várias teclas separadas por vírgula: Seta direita, Enter");
                     match captura {
                         Some((cr, t0)) if cr == r => {
                             let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
@@ -1708,6 +1729,7 @@ mod tests {
         assert_eq!(c.r316.grupo[0].espera, 9.0);
         assert!(c.r316.vigia.ativo);
         assert!(c.r316.vigia.fechar.iter().any(|(t, _)| t == au::TELA_IMPRESSAO.0));
+        assert!(c.r316.vigia.fechar.iter().any(|(t, _)| t == au::CONFIRMA_IMPRESSAO.0));
         let focos: Vec<bool> = au::BLOCOS
             .iter()
             .flat_map(|b| c.r316.bloco(*b).iter())
@@ -1718,5 +1740,44 @@ mod tests {
             .collect();
         assert!(!focos.is_empty() && focos.iter().all(|e| *e));
         assert!(!c.migrar());
+    }
+
+    /// Roteiro da 1.4.3 (v6), com o Seta direita + Enter "no escuro" no fechamento.
+    #[test]
+    fn migra_da_versao_6() {
+        let mut c = ConfigAuto::default();
+        c.versao_316 = 6;
+        c.r316.vigia.fechar.retain(|(t, _)| t != au::CONFIRMA_IMPRESSAO.0);
+        let i = c
+            .r316
+            .fechamento
+            .iter()
+            .position(|p| matches!(p.acao, Acao::SeJanela { .. }))
+            .unwrap();
+        c.r316.fechamento[i - 1].espera = 16.0;
+        let tecla = |t: &str| au::Passo {
+            acao: Acao::Tecla {
+                tecla: t.into(),
+                vezes: 1,
+            },
+            espera: 2.0,
+            nota: String::new(),
+        };
+        c.r316.fechamento.splice(i..i + 1, [tecla("Seta direita"), tecla("Enter")]);
+        let n = c.r316.fechamento.len();
+        assert!(c.migrar());
+        assert_eq!(c.r316.fechamento.len(), n - 1);
+        assert!(matches!(&c.r316.fechamento[i].acao, Acao::SeJanela { texto, .. } if texto == "impressão"));
+        assert_eq!(c.r316.fechamento[i - 1].espera, 2.0);
+        assert_eq!(c.r316.vigia.fechar[0].0, au::CONFIRMA_IMPRESSAO.0);
+        assert_eq!(
+            c.r316,
+            {
+                let mut d = ConfigAuto::default();
+                d.versao_316 = au::VERSAO_316;
+                d
+            }
+            .r316
+        );
     }
 }

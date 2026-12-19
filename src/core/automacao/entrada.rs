@@ -24,6 +24,13 @@ pub struct Simulado {
     /// Cliente cujo F10 não abre o pedido (e não mostra aviso nenhum).
     f10_falha: Option<String>,
     pedido_falhou: bool,
+    /// Depois do F2, o "Confirma a impressão?" aparece só após tantas ações.
+    conf_atraso: Option<u32>,
+    conf_contador: Option<u32>,
+    conf_aberta: bool,
+    conf_seta: bool,
+    /// Pedidos que foram impressos (Sim na pergunta de impressão).
+    pub impressos: u32,
 }
 
 impl Simulado {
@@ -42,6 +49,11 @@ impl Simulado {
             pessoa_aperta_f5: false,
             f10_falha: None,
             pedido_falhou: false,
+            conf_atraso: None,
+            conf_contador: None,
+            conf_aberta: false,
+            conf_seta: false,
+            impressos: 0,
         }
     }
     /// Quando `texto` (o cliente) for digitado, no F10 a janela `j` aparece no
@@ -60,6 +72,25 @@ impl Simulado {
     pub fn f10_falha(&mut self, cliente: &str) {
         self.f10_falha = Some(cliente.to_string());
     }
+    /// Depois de gravar (F2), a pergunta "Confirma a impressão?" aparece só
+    /// depois de mais `atraso` ações (simula o WinThor demorando para gravar).
+    #[allow(dead_code)]
+    pub fn confirmacao_impressao(&mut self, atraso: u32) {
+        self.conf_atraso = Some(atraso.max(1));
+    }
+    /// Conta uma ação; abre a pergunta de impressão quando chega a hora.
+    fn contar_acao(&mut self) {
+        match self.conf_contador {
+            Some(n) if n <= 1 => {
+                self.conf_contador = None;
+                self.conf_aberta = true;
+                self.conf_seta = false;
+                self.abertas.push("Confirmação".into());
+            }
+            Some(n) => self.conf_contador = Some(n - 1),
+            None => {}
+        }
+    }
     /// Aviso comum que aparece junto com a tela do pedido em todo F10.
     #[allow(dead_code)]
     pub fn aviso_no_pedido(&mut self, j: Janela) {
@@ -74,9 +105,19 @@ impl Dispositivo for Simulado {
     fn clicar(&mut self, x: i32, y: i32, duplo: bool, _direito: bool) {
         self.registro
             .push(format!("{} ({x},{y})", if duplo { "clique duplo" } else { "clique" }));
+        if self.conf_aberta {
+            self.registro.push("perdido (pergunta de impressão na frente)".into());
+            return;
+        }
+        self.contar_acao();
     }
     fn digitar(&mut self, texto: &str) {
         self.registro.push(format!("digitar {texto}"));
+        if self.conf_aberta {
+            self.registro.push("perdido (pergunta de impressão na frente)".into());
+            return;
+        }
+        self.contar_acao();
         self.ultimo_digitado.push(texto.to_string());
         if let Some((_, j)) = self.bloqueios.iter().find(|(t, _)| t == texto) {
             self.pendente = Some(j.clone());
@@ -87,6 +128,29 @@ impl Dispositivo for Simulado {
     }
     fn tecla(&mut self, a: &Atalho) {
         self.registro.push(format!("tecla {}", nome_tecla(a)));
+        if self.conf_aberta {
+            // pergunta "Confirma a impressão?" — foco começa no Sim
+            if a.tecla == 0x27 {
+                self.conf_seta = true;
+            } else if a.tecla == 0x0D {
+                self.conf_aberta = false;
+                self.abertas.retain(|t| t != "Confirmação");
+                if self.conf_seta {
+                    self.registro.push("não imprimiu".into());
+                } else {
+                    self.impressos += 1;
+                    self.registro.push("IMPRIMIU".into());
+                }
+            } else {
+                self.registro.push("perdido (pergunta de impressão na frente)".into());
+            }
+            return;
+        }
+        if a.tecla == 0x71 {
+            self.conf_contador = self.conf_atraso;
+        } else {
+            self.contar_acao();
+        }
         if self.janela.take().is_some() {
             self.registro.push("janela fechada".into());
         } else if a.tecla == 0x79 {
@@ -121,6 +185,13 @@ impl Dispositivo for Simulado {
         }
     }
     fn janela_ativa(&self) -> Option<Janela> {
+        if self.conf_aberta {
+            return Some(Janela {
+                titulo: "Confirmação".into(),
+                textos: vec!["Pedido gravado com o número: 1".into(), "Confirma a impressão?".into()],
+                id: 77,
+            });
+        }
         self.janela.clone()
     }
     fn focar(&mut self, titulo: &str) -> Option<bool> {

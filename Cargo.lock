@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "cascata"
-version = "1.4.3"
+version = "1.4.4"
 dependencies = [
  "calamine",
  "chrono",
