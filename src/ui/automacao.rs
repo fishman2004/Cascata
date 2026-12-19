@@ -131,6 +131,28 @@ pub struct Rodando {
     pub passos: Vec<String>,
 }
 
+impl Rodando {
+    /// Estado de exemplo para prints (`--previa-pausa`): pausado no 7º de 460.
+    #[doc(hidden)]
+    pub fn previa() -> Self {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        Rodando {
+            rotina: Rotina::R316,
+            rx,
+            controle: Arc::new(Controle::default()),
+            inicio: 0,
+            total: 460,
+            atual: Some((6, "294375 · CLIENTE DE EXEMPLO".into())),
+            concluidos: 5,
+            pulados: vec![(2, "111".into(), "aviso de 45 dias".into())],
+            bloqueio: Some("a tela do pedido (\"TELEMARKETING\") não abriu, então o Cascata parou antes de digitar no lugar errado".into()),
+            contagem: 0,
+            pausado: false,
+            passos: vec!["Digitar \"294375\"".into(), "Enter".into(), "F10".into()],
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct EstadoAuto {
     pub rotina: Rotina,
@@ -1598,9 +1620,12 @@ impl CascataApp {
                 ui.label(RichText::new(format!("{} pulado(s) até agora", run.pulados.len())).color(p.aviso));
             }
             ui.add_space(6.0);
+            // texto fora da barra: com poucos concluídos o preenchimento é só uma
+            // bolinha e o texto ficava em cima dela, ilegível
+            ui.label(RichText::new(format!("{} de {} concluídos", milhar(feitos), milhar(total))).color(p.fraco));
             ui.add(
                 egui::ProgressBar::new(feitos as f32 / total as f32)
-                    .text(format!("{} de {} concluídos", milhar(feitos), milhar(total)))
+                    .desired_height(8.0)
                     .fill(p.acento),
             );
             ui.add_space(8.0);

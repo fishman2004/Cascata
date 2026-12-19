@@ -902,7 +902,7 @@ impl Execucao<'_> {
                         if !d.existe_janela(titulo) {
                             self.esperar_pessoa(
                                 d,
-                                format!("a tela \"{titulo}\" não abriu — o Cascata parou antes de digitar no lugar errado"),
+                                format!("a tela do pedido (\"{titulo}\") não abriu, então o Cascata parou antes de digitar no lugar errado"),
                             )?;
                         }
                     }

@@ -1,6 +1,6 @@
 //! Interface do Cascata (egui/eframe).
 
-mod automacao;
+pub mod automacao;
 mod etapas;
 pub mod tema;
 mod widgets;

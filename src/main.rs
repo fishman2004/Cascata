@@ -163,6 +163,9 @@ fn janela(args: &[String], renderer: eframe::Renderer) {
                 if let Some(n) = valor("--etapa=") {
                     app.ir_para(n);
                 }
+                if args.iter().any(|a| a == "--previa-pausa") {
+                    app.auto.rodando = Some(ui::automacao::Rodando::previa());
+                }
                 Ok(Box::new(app))
             }),
         )
