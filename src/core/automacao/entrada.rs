@@ -92,6 +92,9 @@ impl Dispositivo for Simulado {
         } else if a.tecla == 0x78 {
             // F9: fecha o pedido
             self.abertas.retain(|t| !t.contains("T E L E"));
+        } else if a.alt && a.tecla == b'F' as u16 {
+            // Alt+F = botão Fechar da 317
+            self.abertas.retain(|t| !t.contains("Emitir Pedido"));
         } else if a.tecla == 0x71 {
             // F2: grava — pode abrir uma tela que trava
             if let Some((cli, tit)) = &self.trava_ao_gravar {

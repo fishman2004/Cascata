@@ -63,6 +63,15 @@ impl ConfigAuto {
             self.versao_316 = au::VERSAO_316;
             return true;
         }
+        if self.versao_316 == 4 {
+            // 1.4.0 → 1.4.1: o vigia passa a fechar sozinho a tela de impressão (317)
+            let (t, k) = au::TELA_IMPRESSAO;
+            if !self.r316.vigia.fechar.iter().any(|(x, _)| x == t) {
+                self.r316.vigia.fechar.push((t.into(), k.into()));
+            }
+            self.versao_316 = au::VERSAO_316;
+            return true;
+        }
         let antigo = self.r316.clone();
         let mut novo = au::roteiro_316();
         for pt in novo.pontos.iter_mut() {
@@ -141,6 +150,7 @@ pub struct EstadoAuto {
     pub captura_vigia: Option<(Rotina, f64)>,
     pub novo_vigia: String,
     pub nova_conhecida: String,
+    pub nova_tecla_fechar: String,
 }
 
 const SEGUNDOS_CAPTURA: f64 = 5.0;
@@ -278,12 +288,14 @@ impl CascataApp {
                 match entrada::janela_em_foco() {
                     Some(j) if !j.titulo.trim().is_empty() => {
                         let t = j.titulo.trim().trim_end_matches('.').to_string();
-                        let vg = &mut self.roteiro_mut(r).vigia;
-                        if !vg.titulos.contains(&t) {
-                            vg.titulos.push(t.clone());
-                        }
-                        vg.ativo = true;
-                        self.notificar(format!("Tela \"{t}\" adicionada ao vigia"));
+                        // tira o "317 - " do começo: fica só o nome da tela
+                        let t = match t.split_once(" - ") {
+                            Some((n, resto)) if n.chars().all(|c| c.is_ascii_digit()) => resto.trim().to_string(),
+                            _ => t,
+                        };
+                        let _ = r;
+                        self.auto.novo_vigia = t.clone();
+                        self.notificar(format!("Tela \"{t}\" capturada — escolha: pausar ou fechar sozinho"));
                     }
                     Some(_) => self.notificar("Essa janela não tem título — digite um pedaço do nome dela"),
                     None => self.notificar("A captura de janela só funciona no Windows"),
@@ -1298,6 +1310,10 @@ impl CascataApp {
         let mut pedir_captura = false;
         let mut novo = std::mem::take(&mut self.auto.novo_vigia);
         let mut nova_conhecida = std::mem::take(&mut self.auto.nova_conhecida);
+        let mut tecla_fechar = std::mem::take(&mut self.auto.nova_tecla_fechar);
+        if tecla_fechar.trim().is_empty() {
+            tecla_fechar = "Alt+F".into();
+        }
         let vg = &mut self.roteiro_mut(r).vigia;
         cartao(ui, &p, |ui| {
             ui.set_width(ui.available_width());
@@ -1329,16 +1345,46 @@ impl CascataApp {
                 if let Some(i) = remover {
                     vg.titulos.remove(i);
                 }
+                ui.add_space(4.0);
+                ui.label(RichText::new("Telas que o Cascata fecha sozinho, sem pausar:").strong());
+                let mut tirar = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (i, (t, k)) in vg.fechar.iter().enumerate() {
+                        widgets::pilula(ui, &format!("{t}  →  {k}"), p.acento2);
+                        if ui.small_button("🗑").on_hover_text("tirar da lista").clicked() {
+                            tirar = Some(i);
+                        }
+                        ui.add_space(6.0);
+                    }
+                    if vg.fechar.is_empty() {
+                        ui.label(RichText::new("nenhuma").color(p.fraco));
+                    }
+                });
+                if let Some(i) = tirar {
+                    vg.fechar.remove(i);
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new("Nova tela:").color(p.fraco));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut novo)
-                            .hint_text("ex.: Bloqueios do Pedido")
+                            .hint_text("título (ex.: Bloqueios do Pedido)")
                             .desired_width(220.0),
                     );
-                    if ui.button("+ adicionar").clicked() && !novo.trim().is_empty() {
+                    if ui.button("+ pausar nela").clicked() && !novo.trim().is_empty() {
                         vg.titulos.push(novo.trim().to_string());
                         novo.clear();
                     }
+                    ui.label(RichText::new("ou").color(p.fraco));
+                    if ui.button("+ fechar sozinho com").clicked()
+                        && !novo.trim().is_empty()
+                        && au::Atalho::ler(&tecla_fechar).is_ok()
+                    {
+                        vg.fechar.push((novo.trim().to_string(), tecla_fechar.trim().to_string()));
+                        novo.clear();
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut tecla_fechar).desired_width(60.0))
+                        .on_hover_text("Tecla que fecha a tela: Alt + a letra sublinhada do botão Fechar, Esc...");
                     match captura {
                         Some((cr, t0)) if cr == r => {
                             let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
@@ -1387,6 +1433,7 @@ impl CascataApp {
         });
         self.auto.novo_vigia = novo;
         self.auto.nova_conhecida = nova_conhecida;
+        self.auto.nova_tecla_fechar = tecla_fechar;
         if pedir_captura {
             self.auto.captura_vigia = Some((r, agora));
         }

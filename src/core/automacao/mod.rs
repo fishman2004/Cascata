@@ -153,7 +153,12 @@ pub struct Vigia {
     pub conhecidas: Vec<String>,
     /// Pausa se uma janela desconhecida ficar na frente por tantos passos seguidos (0 = não vigia).
     pub passos_desconhecida: u32,
+    /// Telas que o Cascata fecha sozinho, sem pausar: (título contém, tecla).
+    pub fechar: Vec<(String, String)>,
 }
+
+/// Tela de impressão que o WinThor abre se o "imprimir pedido?" for confirmado.
+pub const TELA_IMPRESSAO: (&str, &str) = ("Emitir Pedido de Venda", "Alt+F");
 
 impl Vigia {
     pub fn padrao_316() -> Self {
@@ -162,6 +167,7 @@ impl Vigia {
             titulos: vec!["Bloqueios do Pedido".into()],
             conhecidas: vec!["Digitar Pedido de Venda".into()],
             passos_desconhecida: 4,
+            fechar: vec![(TELA_IMPRESSAO.0.into(), TELA_IMPRESSAO.1.into())],
         }
     }
 }
@@ -635,7 +641,7 @@ impl Execucao<'_> {
     /// no máximo a cada 250 ms (para não pesar).
     fn vigiar_telas(&self, d: &mut dyn Dispositivo, sempre: bool) -> Result<(), Interrupcao> {
         let vg = &self.roteiro.vigia;
-        if !vg.ativo || vg.titulos.is_empty() {
+        if !vg.ativo || (vg.titulos.is_empty() && vg.fechar.is_empty()) {
             return Ok(());
         }
         let vez = {
@@ -652,6 +658,32 @@ impl Execucao<'_> {
             ok
         };
         if vez {
+            // 1) telas que ele mesmo fecha (ex.: a 317 de impressão)
+            for (t, tecla) in &vg.fechar {
+                if t.trim().is_empty() || !d.existe_janela(t) {
+                    continue;
+                }
+                let atalho = Atalho::ler(tecla).map_err(Interrupcao::Parar)?;
+                let mut fechou = false;
+                for _ in 0..3 {
+                    d.focar(t);
+                    std::thread::sleep(Duration::from_millis(300));
+                    d.tecla(&atalho);
+                    std::thread::sleep(Duration::from_millis(1000));
+                    if !d.existe_janela(t) {
+                        fechou = true;
+                        break;
+                    }
+                }
+                if fechou {
+                    let _ = self
+                        .eventos
+                        .send(Evento::Passo(format!("Tela \"{t}\" apareceu — fechada com {tecla}")));
+                } else {
+                    self.esperar_pessoa(d, format!("a tela \"{t}\" não fechou com {tecla}"))?;
+                }
+            }
+            // 2) telas que pausam e esperam a pessoa
             if let Some(t) = vg.titulos.iter().find(|t| !t.trim().is_empty() && d.existe_janela(t)) {
                 self.esperar_pessoa(d, format!("apareceu a tela \"{t}\""))?;
             }
@@ -997,7 +1029,7 @@ fn colar(t: &str) -> Acao {
 
 /// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
 /// atualiza o roteiro salvo e mantém os pontos já capturados).
-pub const VERSAO_316: u32 = 4;
+pub const VERSAO_316: u32 = 5;
 
 /// Título da janela do pedido na 316 (vem com as letras espaçadas).
 const JANELA_PEDIDO: &str = "TELEMARKETING";
@@ -1409,6 +1441,52 @@ mod tests {
             "{depois}"
         );
         assert!(depois.contains("digitar 333"));
+    }
+
+    /// Se a tela de impressão (317) abrir, o Cascata fecha com Alt+F e segue sem pausar.
+    #[test]
+    fn fecha_tela_de_impressao_sozinho() {
+        let mut lote = Lote::default();
+        for cli in ["111", "222"] {
+            let mut g = Grupo {
+                titulo: cli.into(),
+                ..Default::default()
+            };
+            g.vars.insert("cliente".into(), cli.into());
+            g.itens.push(Vars::new());
+            lote.grupos.push(g);
+        }
+        let mut r = roteiro_316();
+        r.espera_inicial = 0.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ex = Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            limite: None,
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let mut d = entrada::Simulado::new(1920, 1080);
+        d.travar_ao_gravar("111", "317 - Emitir Pedido de Venda");
+        ex.rodar(&mut d);
+        let eventos: Vec<Evento> = rx.try_iter().collect();
+        assert!(
+            !eventos.iter().any(|e| matches!(e, Evento::Bloqueio { .. })),
+            "não pode pausar"
+        );
+        assert!(
+            eventos.iter().any(|e| matches!(
+                e,
+                Evento::Fim {
+                    concluidos: 2,
+                    pulados: 0
+                }
+            )),
+            "{eventos:?}"
+        );
+        assert!(d.registro.iter().any(|l| l == "tecla Alt+F"));
     }
 
     #[test]
