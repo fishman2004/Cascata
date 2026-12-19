@@ -87,35 +87,155 @@ fn ler_aba(caminho: &Path, preferida: Option<&str>) -> Result<Grade, String> {
     Ok(g)
 }
 
-/// Planilha no formato antigo da macro 316:
-/// A = ID cliente · B = RCA · C = produto · D = tipo de venda · E = plano de pagamento · F = quantidade.
-/// Linhas seguidas do mesmo cliente viram um pedido só.
+/// Colunas de uma planilha de pedidos (índices a partir de 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Colunas316 {
+    cliente: usize,
+    produto: usize,
+    qtd: Option<usize>,
+    rca: Option<usize>,
+    tv: Option<usize>,
+    plano: Option<usize>,
+    pedido: Option<usize>,
+    nome_cliente: Option<usize>,
+    linha_cabecalho: Option<usize>,
+}
+
+/// Formato fixo da macro antiga: A cliente · B RCA · C produto · D tipo de venda · E plano · F quantidade.
+const FORMATO_MACRO: Colunas316 = Colunas316 {
+    cliente: 0,
+    produto: 2,
+    qtd: Some(5),
+    rca: Some(1),
+    tv: Some(3),
+    plano: Some(4),
+    pedido: None,
+    nome_cliente: None,
+    linha_cabecalho: None,
+};
+
+fn chave(t: &str) -> String {
+    super::normalizar(t).replace(['.', '-', '_', ':'], "")
+}
+
+/// Procura a linha de cabeçalho nas primeiras linhas (planilha exportada pelo
+/// Cascata, a da macro antiga ou outra com nomes parecidos).
+fn achar_cabecalho(g: &Grade) -> Option<Colunas316> {
+    let achar = |l: &[Data], nomes: &[&str]| -> Option<usize> {
+        l.iter().position(|d| {
+            let k = chave(&texto(d));
+            !k.is_empty() && nomes.iter().any(|n| k == *n)
+        })
+    };
+    for (i, l) in g.iter().enumerate().take(20) {
+        let cliente = achar(
+            l,
+            &[
+                "codcliente",
+                "codcli",
+                "idcl",
+                "codigocliente",
+                "cliente(cod)",
+                "codigodocliente",
+            ],
+        );
+        let produto = achar(
+            l,
+            &[
+                "codproduto",
+                "codprod",
+                "idprod",
+                "codigoproduto",
+                "codigodoproduto",
+                "produto(cod)",
+            ],
+        );
+        if let (Some(cliente), Some(produto)) = (cliente, produto) {
+            return Some(Colunas316 {
+                cliente,
+                produto,
+                qtd: achar(l, &["qtd", "qtde", "quantidade", "qt"]),
+                rca: achar(l, &["codrca", "idrc", "rca", "codusur", "codigorca"]),
+                tv: achar(l, &["tv", "tipovenda", "tipodevenda"]),
+                plano: achar(l, &["plpag", "planopag", "plano", "planodepagamento", "codplpag"]),
+                pedido: achar(l, &["pedido", "nped", "numpedido"]),
+                nome_cliente: achar(l, &["cliente", "nomecliente", "razaosocial", "fantasia"]),
+                linha_cabecalho: Some(i),
+            });
+        }
+    }
+    None
+}
+
+/// Planilha de pedidos pronta para digitar. Aceita:
+/// - a lista que o Cascata exporta (Plano completo ou Digitador N.xlsx);
+/// - a planilha da macro antiga (A = cliente · B = RCA · C = produto · D = tipo de venda · E = plano · F = quantidade);
+/// - qualquer planilha com cabeçalho "Cód. cliente" e "Cód. produto" (e, se tiver, Qtd, RCA, Pedido).
+///
+/// Linhas seguidas do mesmo cliente (ou do mesmo nº de pedido) viram um pedido só.
 pub fn planilha_316(caminho: &Path) -> Result<Lote, String> {
-    let g = ler_aba(caminho, None)?;
+    let mut g = ler_aba(caminho, None)?;
+    // No "Plano completo" a 1ª aba é o resumo: usa a primeira aba de digitador.
+    if achar_cabecalho(&g).is_none() {
+        if let Ok(mut wb) = open_workbook_auto(caminho) {
+            let nomes = wb.sheet_names().to_vec();
+            if let Some(n) = nomes.iter().find(|n| n.to_lowercase().starts_with("digitador")) {
+                if let Ok(r) = wb.worksheet_range(n) {
+                    let (l0, c0) = r.start().unwrap_or((0, 0));
+                    let mut nova: Grade = (0..l0).map(|_| Vec::new()).collect();
+                    for linha in r.rows() {
+                        let mut v: Vec<Data> = (0..c0).map(|_| Data::Empty).collect();
+                        v.extend(linha.iter().cloned());
+                        nova.push(v);
+                    }
+                    g = nova;
+                }
+            }
+        }
+    }
+    let col = achar_cabecalho(&g).unwrap_or(FORMATO_MACRO);
+    let inicio = col.linha_cabecalho.map(|i| i + 1).unwrap_or(0);
     let mut lote = Lote::default();
-    for l in &g {
-        let Some(cli) = codigo(cel(l, 0)) else { continue };
-        let Some(prod) = codigo(cel(l, 2)) else { continue };
+    for l in g.iter().skip(inicio) {
+        let Some(cli) = codigo(cel(l, col.cliente)) else { continue };
+        let Some(prod) = codigo(cel(l, col.produto)) else { continue };
+        let pedido = col.pedido.map(|c| texto(cel(l, c))).filter(|t| !t.is_empty());
         let novo = lote
             .grupos
             .last()
-            .map(|gr| gr.vars.get("cliente") != Some(&cli.to_string()))
+            .map(|gr| {
+                gr.vars.get("cliente") != Some(&cli.to_string())
+                    || (pedido.is_some() && gr.vars.get("pedido_planilha") != pedido.as_ref())
+            })
             .unwrap_or(true);
         if novo {
             let mut v = vars(&[("cliente", cli.to_string()), ("pedido", (lote.grupos.len() + 1).to_string())]);
-            for (col, nome) in [(1, "rca"), (3, "tv"), (4, "plano")] {
-                let t = texto(cel(l, col));
-                if !t.is_empty() {
-                    v.insert(nome.into(), t);
+            if let Some(pd) = &pedido {
+                v.insert("pedido_planilha".into(), pd.clone());
+            }
+            for (c, nome) in [(col.rca, "rca"), (col.tv, "tv"), (col.plano, "plano")] {
+                if let Some(c) = c {
+                    let t = texto(cel(l, c));
+                    if !t.is_empty() {
+                        v.insert(nome.into(), t);
+                    }
                 }
             }
+            let nome = col.nome_cliente.map(|c| texto(cel(l, c))).unwrap_or_default();
+            if !nome.is_empty() {
+                v.insert("cliente_nome".into(), nome.clone());
+            }
             lote.grupos.push(Grupo {
-                titulo: format!("{cli}"),
+                titulo: if nome.is_empty() {
+                    format!("{cli}")
+                } else {
+                    format!("{cli} · {nome}")
+                },
                 vars: v,
                 itens: vec![],
             });
         }
-        let q = numero(cel(l, 5)).unwrap_or(1.0);
+        let q = col.qtd.and_then(|c| numero(cel(l, c))).unwrap_or(1.0);
         lote.grupos
             .last_mut()
             .unwrap()
@@ -123,9 +243,67 @@ pub fn planilha_316(caminho: &Path) -> Result<Lote, String> {
             .push(vars(&[("produto", prod.to_string()), ("qtd", qtd(q))]));
     }
     if lote.grupos.is_empty() {
-        return Err("Não achei pedidos: a coluna A precisa ter o código do cliente e a C o código do produto.".into());
+        return Err(
+            "Não achei pedidos. A planilha precisa ter um cabeçalho com \"Cód. cliente\" e \"Cód. produto\" \
+             (como as listas que o Cascata exporta) ou estar no formato da macro antiga \
+             (A = cliente, B = RCA, C = produto, D = tipo de venda, E = plano, F = quantidade)."
+                .into(),
+        );
     }
     Ok(lote)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_lista_exportada_pelo_cascata() {
+        // Gera um plano de demonstração, exporta e lê de volta o arquivo do digitador 1.
+        let b = crate::core::demo::bases_demo();
+        let pn = crate::core::peneira::peneirar(&b);
+        let itens = crate::core::demo::itens_demo();
+        let aptos: Vec<crate::core::plano::ClienteVendedor> = pn
+            .aptos
+            .iter()
+            .filter_map(|c| {
+                Some(crate::core::plano::ClienteVendedor {
+                    cliente: c.clone(),
+                    vendedor: b.vendedores.get(&c.codigo)?.clone(),
+                })
+            })
+            .collect();
+        let plano = crate::core::plano::montar(&aptos, &itens);
+        let listas = crate::core::divisao::dividir(&plano.pedidos, 2);
+        let pasta = std::env::temp_dir().join(format!("cascata-teste-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let e = crate::core::exportar::Exportacao {
+            itens: &itens,
+            plano: &plano,
+            listas: &listas,
+            peneira: &pn,
+            aptos: &aptos,
+            ramos: &[],
+        };
+        let destino = crate::core::exportar::exportar(&e, &pasta).unwrap();
+        // arquivo do digitador
+        let lote = planilha_316(&destino.join("Digitador 1.xlsx")).unwrap();
+        assert_eq!(lote.grupos.len(), listas[0].pedidos());
+        let itens_lidos: usize = lote.grupos.iter().map(|g| g.itens.len()).sum();
+        assert_eq!(itens_lidos, listas[0].linhas());
+        assert!(lote.grupos[0].vars.contains_key("rca"));
+        assert_eq!(lote.grupos[0].itens[0].get("qtd").map(|s| s.as_str()), Some("3"));
+        // plano completo: pega a aba do digitador 1
+        let completo = std::fs::read_dir(&destino)
+            .unwrap()
+            .flatten()
+            .find(|f| f.file_name().to_string_lossy().starts_with("Plano completo"))
+            .unwrap()
+            .path();
+        let lote2 = planilha_316(&completo).unwrap();
+        assert_eq!(lote2.grupos.len(), listas[0].pedidos());
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
 }
 
 /// Planilha "PLAY" da macro 399:

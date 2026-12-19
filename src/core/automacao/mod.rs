@@ -1130,7 +1130,13 @@ mod tests {
         let antigo = r#"{"nome":"x","pontos":[],"espera_inicial":10.0,"abertura":[],
             "grupo":[{"acao":{"Digitar":{"texto":"{cliente}"}},"espera":1.0}],"item":[],"fechamento":[]}"#;
         let r: Roteiro = serde_json::from_str(antigo).unwrap();
-        assert_eq!(r.grupo[0].acao, Acao::Digitar { texto: "{cliente}".into(), limpar: false });
+        assert_eq!(
+            r.grupo[0].acao,
+            Acao::Digitar {
+                texto: "{cliente}".into(),
+                limpar: false
+            }
+        );
         assert!(r.ao_pular.is_empty());
         let volta: Roteiro = serde_json::from_str(&serde_json::to_string(&roteiro_316()).unwrap()).unwrap();
         assert_eq!(volta, roteiro_316());

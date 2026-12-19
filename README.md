@@ -69,7 +69,7 @@ Em **Extras → Digitação automática**, o Cascata digita no WinThor sozinho, 
 
 | Rotina | O que faz | De onde vêm os dados |
 |---|---|---|
-| **316 · Pedidos de bonificação** | Para cada pedido: cliente → telemarketing → F10 → tipo de venda → plano de pagamento → RCA; para cada produto: código e quantidade; no fim grava (F2), passa pelo aviso de limite de crédito e abre o próximo (F9). | O plano montado no Cascata (todos os pedidos ou a lista de um digitador) ou uma planilha no formato antigo (`cliente, RCA, produto, tipo de venda, plano, quantidade`). |
+| **316 · Pedidos de bonificação** | Para cada pedido: cliente → telemarketing → F10 → tipo de venda → plano de pagamento → RCA; para cada produto: código e quantidade; no fim grava (F2), passa pelo aviso de limite de crédito e abre o próximo (F9). | O plano montado no Cascata (todos os pedidos ou a lista de um digitador) ou uma **planilha pronta**: a lista que o Cascata exporta (`Digitador N.xlsx`), a planilha da macro antiga ou qualquer uma com cabeçalho `Cód. cliente` / `Cód. produto`. |
 | **399 · Metas por fornecedor** | Abre "Por fornecedor", preenche mês e ano, e para cada fornecedor cola o código; para cada RCA cola o RCA, processa e cola venda e positivação previstas. | A mesma planilha da macro (aba `PLAY`). |
 
 - **Pontos da tela** — clique em *Capturar* e deixe o mouse parado sobre o campo por 5 s. Pontos medidos em outra resolução são reescalados sozinhos.

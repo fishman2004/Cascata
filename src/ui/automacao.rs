@@ -529,7 +529,7 @@ impl CascataApp {
                 ui.radio_value(
                     &mut self.cfg.auto.fonte_316,
                     Fonte316::Planilha,
-                    "Planilha no formato da macro antiga",
+                    "Planilha pronta (já separada)",
                 );
             });
             ui.add_space(4.0);
@@ -537,7 +537,7 @@ impl CascataApp {
                 Fonte316::Plano => {
                     if self.calculo.plano.pedidos.is_empty() {
                         ui.label(
-                            RichText::new("Ainda não há plano. Faça as etapas 1 a 4 (ou use o Modo demonstração).")
+                            RichText::new("Ainda não há plano montado nesta sessão. Faça as etapas 1 a 4 — ou, se a lista já está pronta, escolha \"Planilha pronta\" acima.")
                                 .color(p.aviso),
                         );
                     } else {
@@ -592,7 +592,7 @@ impl CascataApp {
                                 ui.label(RichText::new(format!("· {} pedidos", milhar(l.grupos.len()))).color(p.fraco));
                             }
                             None => {
-                                ui.label(RichText::new("A = cliente · B = RCA · C = produto · D = tipo de venda · E = plano de pagamento · F = quantidade").color(p.fraco));
+                                ui.label(RichText::new("Aceita a lista que o Cascata exporta (Digitador N.xlsx) ou a planilha da macro antiga (A cliente · B RCA · C produto · D tipo de venda · E plano · F quantidade)").color(p.fraco));
                             }
                         }
                     });
@@ -611,7 +611,12 @@ impl CascataApp {
                     ui.end_row();
                     ui.label("RCA do pedido");
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.cfg.auto.rca_fixo_ativo, false, "vendedor de cada cliente");
+                        let rotulo_rca = if self.cfg.auto.fonte_316 == Fonte316::Planilha {
+                            "o RCA da planilha"
+                        } else {
+                            "vendedor de cada cliente"
+                        };
+                        ui.radio_value(&mut self.cfg.auto.rca_fixo_ativo, false, rotulo_rca);
                         ui.radio_value(&mut self.cfg.auto.rca_fixo_ativo, true, "sempre o código");
                         ui.add_enabled(
                             self.cfg.auto.rca_fixo_ativo,
