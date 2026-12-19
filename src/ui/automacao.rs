@@ -99,6 +99,17 @@ impl ConfigAuto {
                     f[i - 1].espera = 2.0;
                 }
             }
+            self.versao_316 = 7;
+        }
+        if self.versao_316 == 7 {
+            // 1.4.5: o texto da pergunta não é legível no WinThor — o passo espera só pelo título
+            for p in self.r316.fechamento.iter_mut() {
+                if let Acao::SeJanela { titulo, texto, .. } = &mut p.acao {
+                    if au::normalizar(titulo) == "confirmacao" && au::normalizar(texto) == "impressao" {
+                        texto.clear();
+                    }
+                }
+            }
             self.versao_316 = au::VERSAO_316;
             return true;
         }
@@ -1767,7 +1778,9 @@ mod tests {
         let n = c.r316.fechamento.len();
         assert!(c.migrar());
         assert_eq!(c.r316.fechamento.len(), n - 1);
-        assert!(matches!(&c.r316.fechamento[i].acao, Acao::SeJanela { texto, .. } if texto == "impressão"));
+        assert!(
+            matches!(&c.r316.fechamento[i].acao, Acao::SeJanela { titulo, texto, .. } if titulo == "Confirmação" && texto.is_empty())
+        );
         assert_eq!(c.r316.fechamento[i - 1].espera, 2.0);
         assert_eq!(c.r316.vigia.fechar[0].0, au::CONFIRMA_IMPRESSAO.0);
         assert_eq!(

@@ -167,7 +167,9 @@ pub struct Vigia {
 pub const TELA_IMPRESSAO: (&str, &str) = ("Emitir Pedido de Venda", "Alt+F");
 
 /// Pergunta "Confirma a impressão?" depois de gravar o pedido: responde Não.
-/// Formato "título | texto": só vale para a janela "Confirmação" que fala de impressão.
+/// Formato "título | texto": vale para a "Confirmação" que fala de impressão —
+/// ou, como o WinThor não deixa ler o texto, para a "Confirmação" que aparece
+/// depois de gravar o pedido (antes do próximo pedido abrir).
 pub const CONFIRMA_IMPRESSAO: (&str, &str) = ("Confirmação | impressão", "Seta direita, Enter");
 
 /// Separa uma regra do vigia "título | texto" em (título, texto).
@@ -587,6 +589,10 @@ pub struct Controle {
     pub resposta: std::sync::atomic::AtomicU8,
     /// Janela desconhecida vista na frente (id) e há quantos passos.
     vigia: std::sync::Mutex<(usize, u32, Option<Instant>)>,
+    /// O pedido foi gravado e a pergunta "Confirma a impressão?" ainda não veio.
+    /// O texto dessas perguntas não dá para ler (é desenhado na janela), então é
+    /// este momento do processo que diz que a "Confirmação" é a da impressão.
+    pub esperando_pergunta: AtomicBool,
 }
 
 pub const RESPOSTA_CONTINUAR: u8 = 1;
@@ -700,11 +706,14 @@ impl Execucao<'_> {
                 }
                 // "título | texto": só a janela da frente (ex.: a pergunta de
                 // impressão), conferindo o texto; só título: qualquer janela aberta
+                let depois_de_gravar = self.controle.esperando_pergunta.load(Ordering::SeqCst);
                 let aberta = |d: &dyn Dispositivo| {
                     if texto.is_empty() {
                         d.existe_janela(&t)
                     } else {
-                        d.janela_ativa().map(|j| j.corresponde(&t, &texto)).unwrap_or(false)
+                        d.janela_ativa()
+                            .map(|j| j.corresponde(&t, &texto) || (depois_de_gravar && j.corresponde(&t, "")))
+                            .unwrap_or(false)
                     }
                 };
                 if !aberta(&*d) {
@@ -728,6 +737,9 @@ impl Execucao<'_> {
                     }
                 }
                 if fechou {
+                    if !texto.is_empty() {
+                        self.controle.esperando_pergunta.store(false, Ordering::SeqCst);
+                    }
                     let _ = self
                         .eventos
                         .send(Evento::Passo(format!("Tela \"{regra}\" apareceu — respondida com {tecla}")));
@@ -892,6 +904,15 @@ impl Execucao<'_> {
                     sem_janela,
                 } => {
                     let limite = Instant::now() + Duration::from_secs_f32((espera_max * self.velocidade).max(0.0));
+                    // esperando a mesma janela de uma regra "título | texto" do vigia
+                    // (ex.: a pergunta de impressão): a partir daqui o vigia também a reconhece
+                    let da_regra = self.roteiro.vigia.fechar.iter().any(|(r, _)| {
+                        let (t, x) = separar_regra(r);
+                        !x.is_empty() && normalizar(&t) == normalizar(titulo)
+                    });
+                    if da_regra {
+                        self.controle.esperando_pergunta.store(true, Ordering::SeqCst);
+                    }
                     let mut achou = None;
                     loop {
                         self.checar(d)?;
@@ -913,6 +934,9 @@ impl Execucao<'_> {
                     };
                     match achou {
                         Some(j) => {
+                            if da_regra {
+                                self.controle.esperando_pergunta.store(false, Ordering::SeqCst);
+                            }
                             if !tecla.trim().is_empty() {
                                 let teclas = Atalho::sequencia(tecla).map_err(Interrupcao::Parar)?;
                                 for (i, a) in teclas.iter().enumerate() {
@@ -1004,6 +1028,8 @@ impl Execucao<'_> {
                     if let Some(m) = self.rodar_bloco(d, &self.roteiro.grupo, &gv)? {
                         return Ok(Some((m, true)));
                     }
+                    // o pedido deste cliente abriu: uma "Confirmação" daqui em diante já não é a da impressão
+                    self.controle.esperando_pergunta.store(false, Ordering::SeqCst);
                     for it in &g.itens {
                         if let Some(m) = self.rodar_bloco(d, &self.roteiro.item, &[it, &g.vars, &self.lote.globais])? {
                             return Ok(Some((m, true)));
@@ -1081,11 +1107,13 @@ fn clicar(ponto: &str) -> Acao {
 /// Espera o "Confirma a impressão?" (o WinThor pode demorar para gravar) e
 /// responde Não. Se não aparecer, segue — o vigia responde quando ela vier.
 pub fn pergunta_impressao() -> Passo {
-    let (titulo, texto) = separar_regra(CONFIRMA_IMPRESSAO.0);
+    // só o título: o texto da pergunta não dá para ler; nesta altura do
+    // processo (logo depois de gravar) a "Confirmação" é a da impressão
+    let (titulo, _) = separar_regra(CONFIRMA_IMPRESSAO.0);
     Passo {
         acao: Acao::SeJanela {
             titulo,
-            texto,
+            texto: String::new(),
             espera_max: 45.0,
             tecla: CONFIRMA_IMPRESSAO.1.into(),
             pular: false,
@@ -1120,7 +1148,7 @@ fn colar(t: &str) -> Acao {
 
 /// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
 /// atualiza o roteiro salvo e mantém os pontos já capturados).
-pub const VERSAO_316: u32 = 7;
+pub const VERSAO_316: u32 = 8;
 
 /// Título da janela do pedido na 316 (vem com as letras espaçadas).
 const JANELA_PEDIDO: &str = "TELEMARKETING";
@@ -1691,6 +1719,39 @@ mod tests {
                 "atraso {atraso}: {eventos:?}"
             );
         }
+    }
+
+    /// Uma "Confirmação" que aparece ao gravar (antes da impressão) é
+    /// respondida pelo próprio roteiro (Enter = Sim), nunca com Não pelo vigia.
+    #[test]
+    fn nao_responde_nao_na_hora_de_gravar() {
+        let lote = lote_simples(&["111", "222", "333"]);
+        let mut r = roteiro_316();
+        r.espera_inicial = 0.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ex = Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            limite: None,
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let mut d = entrada::Simulado::new(1920, 1080);
+        d.pergunta_ao_gravar = true;
+        d.confirmacao_impressao(4);
+        ex.rodar(&mut d);
+        let eventos: Vec<Evento> = rx.try_iter().collect();
+        assert_eq!(d.registro.iter().filter(|l| *l == "gravou").count(), 3, "{:?}", d.registro);
+        assert!(!d.registro.iter().any(|l| l == "NÃO GRAVOU"));
+        assert_eq!(d.impressos, 0);
+        // a do último pedido pode chegar depois do fim da lista
+        assert!(d.registro.iter().filter(|l| *l == "não imprimiu").count() >= 2);
+        assert!(
+            eventos.iter().any(|e| matches!(e, Evento::Fim { concluidos: 3, .. })),
+            "{eventos:?}"
+        );
     }
 
     #[test]

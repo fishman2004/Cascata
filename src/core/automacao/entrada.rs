@@ -31,6 +31,9 @@ pub struct Simulado {
     conf_seta: bool,
     /// Pedidos que foram impressos (Sim na pergunta de impressão).
     pub impressos: u32,
+    /// Ao gravar (F2) aparece antes uma "Confirmação" de gravar (Enter = Sim).
+    pub pergunta_ao_gravar: bool,
+    gravar_aberta: bool,
 }
 
 impl Simulado {
@@ -54,6 +57,8 @@ impl Simulado {
             conf_aberta: false,
             conf_seta: false,
             impressos: 0,
+            pergunta_ao_gravar: false,
+            gravar_aberta: false,
         }
     }
     /// Quando `texto` (o cliente) for digitado, no F10 a janela `j` aparece no
@@ -128,6 +133,23 @@ impl Dispositivo for Simulado {
     }
     fn tecla(&mut self, a: &Atalho) {
         self.registro.push(format!("tecla {}", nome_tecla(a)));
+        if self.gravar_aberta {
+            // "Confirmação" de gravar — foco começa no Sim
+            if a.tecla == 0x27 {
+                self.conf_seta = true;
+            } else if a.tecla == 0x0D {
+                self.gravar_aberta = false;
+                self.abertas.retain(|t| t != "Confirmação");
+                if self.conf_seta {
+                    self.registro.push("NÃO GRAVOU".into());
+                } else {
+                    self.registro.push("gravou".into());
+                    self.conf_contador = self.conf_atraso;
+                }
+                self.conf_seta = false;
+            }
+            return;
+        }
         if self.conf_aberta {
             // pergunta "Confirma a impressão?" — foco começa no Sim
             if a.tecla == 0x27 {
@@ -146,7 +168,11 @@ impl Dispositivo for Simulado {
             }
             return;
         }
-        if a.tecla == 0x71 {
+        if a.tecla == 0x71 && self.pergunta_ao_gravar {
+            self.gravar_aberta = true;
+            self.conf_seta = false;
+            self.abertas.push("Confirmação".into());
+        } else if a.tecla == 0x71 {
             self.conf_contador = self.conf_atraso;
         } else {
             self.contar_acao();
@@ -185,11 +211,12 @@ impl Dispositivo for Simulado {
         }
     }
     fn janela_ativa(&self) -> Option<Janela> {
-        if self.conf_aberta {
+        // como no WinThor: a mensagem é desenhada na janela, só os botões são legíveis
+        if self.conf_aberta || self.gravar_aberta {
             return Some(Janela {
                 titulo: "Confirmação".into(),
-                textos: vec!["Pedido gravado com o número: 1".into(), "Confirma a impressão?".into()],
-                id: 77,
+                textos: vec!["&Sim".into(), "&Não".into()],
+                id: if self.conf_aberta { 77 } else { 78 },
             });
         }
         self.janela.clone()
