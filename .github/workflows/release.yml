@@ -29,20 +29,28 @@ jobs:
       - name: Compilar
         run: cargo build --release
       - name: Instalador (NSIS)
+        id: pacote
         shell: pwsh
         run: |
           $versao = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          "versao=$versao" >> $env:GITHUB_OUTPUT
           New-Item -ItemType Directory -Force dist | Out-Null
           if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
-          & "C:\Program Files (x86)\NSIS\makensis.exe" /DVERSAO=$versao /DEXE=..\target\release\cascata.exe "/DSAIDA=..\dist\Instalar Cascata.exe" installer\cascata.nsi
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /DVERSAO=$versao /DEXE=..\target\release\cascata.exe "/DSAIDA=..\dist\Instalar-Cascata.exe" installer\cascata.nsi
           Copy-Item target\release\cascata.exe "dist\Cascata.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: cascata-windows
           path: dist/*
+      # Cada versão nova (o "version" do Cargo.toml) vira uma Release com o
+      # instalador e o .exe anexados — sem precisar criar a tag à mão.
       - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.pacote.outputs.versao }}
+          name: Cascata ${{ steps.pacote.outputs.versao }}
+          target_commitish: ${{ github.sha }}
           files: dist/*
+          make_latest: true
           generate_release_notes: true

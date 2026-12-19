@@ -97,7 +97,13 @@ pub enum Acao {
     },
     /// Garante que a janela cujo título contém `titulo` está na frente
     /// (clica na barra de título dela se outra janela tiver passado por cima).
-    Focar { titulo: String },
+    Focar {
+        titulo: String,
+        /// Se a janela não estiver aberta (ex.: o F10 não abriu o pedido),
+        /// pausa e chama a pessoa em vez de digitar no lugar errado.
+        #[serde(default)]
+        exigir: bool,
+    },
 }
 
 fn verdadeiro() -> bool {
@@ -885,11 +891,27 @@ impl Execucao<'_> {
                         None => format!("Janela \"{rotulo}\" não apareceu — segue"),
                     }
                 }
-                Acao::Focar { titulo } => match d.focar(titulo) {
-                    Some(true) => format!("Janela \"{titulo}\" estava atrás — trazida para a frente"),
-                    Some(false) => format!("Janela \"{titulo}\" já está na frente"),
-                    None => format!("Janela \"{titulo}\" não encontrada — segue"),
-                },
+                Acao::Focar { titulo, exigir } => {
+                    if *exigir {
+                        // dá até 4 s para a janela aparecer
+                        let limite = Instant::now() + Duration::from_secs_f32((4.0 * self.velocidade).max(0.0));
+                        while !d.existe_janela(titulo) && Instant::now() < limite {
+                            self.checar(d)?;
+                            std::thread::sleep(Duration::from_millis(150));
+                        }
+                        if !d.existe_janela(titulo) {
+                            self.esperar_pessoa(
+                                d,
+                                format!("a tela \"{titulo}\" não abriu — o Cascata parou antes de digitar no lugar errado"),
+                            )?;
+                        }
+                    }
+                    match d.focar(titulo) {
+                        Some(true) => format!("Janela \"{titulo}\" estava atrás — trazida para a frente"),
+                        Some(false) => format!("Janela \"{titulo}\" já está na frente"),
+                        None => format!("Janela \"{titulo}\" não encontrada — segue"),
+                    }
+                }
             };
             let _ = self.eventos.send(Evento::Passo(desc));
             self.esperar(d, p.espera)?;
@@ -1029,7 +1051,7 @@ fn colar(t: &str) -> Acao {
 
 /// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
 /// atualiza o roteiro salvo e mantém os pontos já capturados).
-pub const VERSAO_316: u32 = 5;
+pub const VERSAO_316: u32 = 6;
 
 /// Título da janela do pedido na 316 (vem com as letras espaçadas).
 const JANELA_PEDIDO: &str = "TELEMARKETING";
@@ -1045,6 +1067,7 @@ pub fn roteiro_316() -> Roteiro {
         pn(
             Acao::Focar {
                 titulo: JANELA_PEDIDO.into(),
+                exigir: true,
             },
             0.3,
             nota,
@@ -1487,6 +1510,63 @@ mod tests {
             "{eventos:?}"
         );
         assert!(d.registro.iter().any(|l| l == "tecla Alt+F"));
+    }
+
+    /// O F10 não abriu o pedido (sem aviso nenhum): o Cascata não digita na
+    /// tela de selecionar cliente — pausa e espera a pessoa.
+    #[test]
+    fn pausa_se_o_pedido_nao_abrir() {
+        let mut lote = Lote::default();
+        for cli in ["111", "222", "333"] {
+            let mut g = Grupo {
+                titulo: cli.into(),
+                ..Default::default()
+            };
+            g.vars.insert("cliente".into(), cli.into());
+            g.vars.insert("rca".into(), "60".into());
+            g.itens.push(Vars::new());
+            lote.grupos.push(g);
+        }
+        lote.globais.insert("tv".into(), "1".into());
+        let mut r = roteiro_316();
+        r.espera_inicial = 0.0;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ex = Execucao {
+            roteiro: &r,
+            lote: &lote,
+            inicio: 0,
+            velocidade: 0.0,
+            limite: None,
+            controle: Arc::new(Controle::default()),
+            eventos: tx,
+        };
+        let mut d = entrada::Simulado::new(1920, 1080);
+        d.f10_falha("222");
+        d.pessoa_aperta_f5 = true;
+        ex.rodar(&mut d);
+        let eventos: Vec<Evento> = rx.try_iter().collect();
+        assert!(eventos
+            .iter()
+            .any(|e| matches!(e, Evento::Bloqueio { janela } if janela.contains("não abriu"))));
+        assert!(
+            eventos.iter().any(|e| matches!(
+                e,
+                Evento::Fim {
+                    concluidos: 2,
+                    pulados: 1
+                }
+            )),
+            "{eventos:?}"
+        );
+        // depois do F10 do 222 não pode ter digitado o tipo de venda nem o RCA
+        let log = d.registro.join(" | ");
+        let i = log.find("digitar 222").unwrap();
+        let j = log.find("pessoa resolveu").unwrap();
+        assert!(
+            !log[i..j].contains("digitar 1 ") && !log[i..j].contains("digitar 60"),
+            "{}",
+            &log[i..j]
+        );
     }
 
     #[test]

@@ -60,14 +60,26 @@ impl ConfigAuto {
         if self.versao_316 == 3 {
             // da 1.3.x para cá só entrou o vigia de telas: mantém o roteiro como está
             self.r316.vigia = au::Vigia::padrao_316();
-            self.versao_316 = au::VERSAO_316;
-            return true;
+            self.versao_316 = 5; // o vigia padrão já fecha a 317
         }
         if self.versao_316 == 4 {
             // 1.4.0 → 1.4.1: o vigia passa a fechar sozinho a tela de impressão (317)
             let (t, k) = au::TELA_IMPRESSAO;
             if !self.r316.vigia.fechar.iter().any(|(x, _)| x == t) {
                 self.r316.vigia.fechar.push((t.into(), k.into()));
+            }
+            self.versao_316 = 5;
+        }
+        if self.versao_316 == 5 {
+            // 1.4.2: se a tela do pedido não abrir, pausa em vez de digitar no lugar errado
+            for b in au::BLOCOS {
+                for p in self.r316.bloco_mut(b) {
+                    if let Acao::Focar { titulo, exigir } = &mut p.acao {
+                        if au::normalizar(titulo).contains("telemarketing") {
+                            *exigir = true;
+                        }
+                    }
+                }
             }
             self.versao_316 = au::VERSAO_316;
             return true;
@@ -958,6 +970,7 @@ impl CascataApp {
                                 },
                                 "Focar janela" => Acao::Focar {
                                     titulo: "TELEMARKETING".into(),
+                                    exigir: true,
                                 },
                                 "Se janela" => Acao::SeJanela {
                                     titulo: "Atenção".into(),
@@ -1047,10 +1060,11 @@ impl CascataApp {
                             Acao::Esperar => {
                                 ui.label(RichText::new("só espera").color(p.fraco));
                             }
-                            Acao::Focar { titulo } => {
+                            Acao::Focar { titulo, exigir } => {
                                 ui.label(RichText::new("trazer para a frente a janela com").color(p.fraco));
                                 ui.add(egui::TextEdit::singleline(titulo).desired_width(140.0));
-                                ui.label(RichText::new("no título").color(p.fraco));
+                                ui.checkbox(exigir, "pausa se não abrir")
+                                    .on_hover_text("Se essa janela não estiver aberta, o Cascata pausa e chama você em vez de digitar no lugar errado");
                             }
                         });
                         ui.horizontal(|ui| {
@@ -1641,4 +1655,43 @@ fn abrir_json(pasta: &str) -> Option<PathBuf> {
 #[cfg(not(windows))]
 fn abrir_json(_pasta: &str) -> Option<PathBuf> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Configuração salva na 1.3.x (roteiro v3): ganha o vigia, a 317 e o
+    /// "pausa se não abrir", sem perder os passos nem os pontos.
+    #[test]
+    fn migra_da_versao_3() {
+        let mut c = ConfigAuto::default();
+        c.versao_316 = 3;
+        c.r316.vigia = au::Vigia::default();
+        for b in au::BLOCOS {
+            for p in c.r316.bloco_mut(b) {
+                if let Acao::Focar { exigir, .. } = &mut p.acao {
+                    *exigir = false;
+                }
+            }
+        }
+        c.r316.pontos[0].x = 777;
+        c.r316.grupo[0].espera = 9.0; // ajuste feito pelo usuário
+        assert!(c.migrar());
+        assert_eq!(c.versao_316, au::VERSAO_316);
+        assert_eq!(c.r316.pontos[0].x, 777);
+        assert_eq!(c.r316.grupo[0].espera, 9.0);
+        assert!(c.r316.vigia.ativo);
+        assert!(c.r316.vigia.fechar.iter().any(|(t, _)| t == au::TELA_IMPRESSAO.0));
+        let focos: Vec<bool> = au::BLOCOS
+            .iter()
+            .flat_map(|b| c.r316.bloco(*b).iter())
+            .filter_map(|p| match &p.acao {
+                Acao::Focar { exigir, .. } => Some(*exigir),
+                _ => None,
+            })
+            .collect();
+        assert!(!focos.is_empty() && focos.iter().all(|e| *e));
+        assert!(!c.migrar());
+    }
 }

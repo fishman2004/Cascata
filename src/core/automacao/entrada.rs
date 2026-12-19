@@ -21,6 +21,9 @@ pub struct Simulado {
     ultimo_digitado: Vec<String>,
     /// A "pessoa" aperta F5 quando a digitação pausar.
     pub pessoa_aperta_f5: bool,
+    /// Cliente cujo F10 não abre o pedido (e não mostra aviso nenhum).
+    f10_falha: Option<String>,
+    pedido_falhou: bool,
 }
 
 impl Simulado {
@@ -37,6 +40,8 @@ impl Simulado {
             trava_ao_gravar: None,
             ultimo_digitado: vec![],
             pessoa_aperta_f5: false,
+            f10_falha: None,
+            pedido_falhou: false,
         }
     }
     /// Quando `texto` (o cliente) for digitado, no F10 a janela `j` aparece no
@@ -49,6 +54,11 @@ impl Simulado {
     #[allow(dead_code)]
     pub fn travar_ao_gravar(&mut self, cliente: &str, titulo: &str) {
         self.trava_ao_gravar = Some((cliente.to_string(), titulo.to_string()));
+    }
+    /// No F10 do `cliente`, a tela do pedido simplesmente não abre.
+    #[allow(dead_code)]
+    pub fn f10_falha(&mut self, cliente: &str) {
+        self.f10_falha = Some(cliente.to_string());
     }
     /// Aviso comum que aparece junto com a tela do pedido em todo F10.
     #[allow(dead_code)]
@@ -81,8 +91,14 @@ impl Dispositivo for Simulado {
             self.registro.push("janela fechada".into());
         } else if a.tecla == 0x79 {
             // F10: abre o pedido, ou mostra o aviso de bloqueio
+            let falha = self
+                .f10_falha
+                .as_ref()
+                .map(|c| self.ultimo_digitado.last() == Some(c))
+                .unwrap_or(false);
             match self.pendente.take() {
                 Some(j) => self.janela = Some(j),
+                None if falha => self.pedido_falhou = true,
                 None => {
                     self.abertas
                         .push("316 - Digitar Pedido de Venda - T E L E M A R K E T I N G".into());
@@ -122,6 +138,11 @@ impl Dispositivo for Simulado {
             .as_ref()
             .map(|(_, t)| self.abertas.contains(t))
             .unwrap_or(false);
+        if self.pessoa_aperta_f5 && self.pedido_falhou {
+            self.pedido_falhou = false;
+            self.registro.push("pessoa resolveu e apertou F5".into());
+            return true;
+        }
         if self.pessoa_aperta_f5 && travada {
             let t = self.trava_ao_gravar.as_ref().unwrap().1.clone();
             self.abertas.retain(|a| *a != t && !a.contains("T E L E"));

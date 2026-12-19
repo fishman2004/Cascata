@@ -13,7 +13,7 @@ Peneira os clientes, distribui as bonificações em cascata até bater cada meta
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-38bdf8?logo=windows&logoColor=white)
 ![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-a78bfa)
 
-[**⬇ Baixar instalador**](https://github.com/fishman2004/Cascata/releases/latest) · [Página do projeto](https://fishman2004.github.io/Cascata) · [English](#english)
+[**⬇ Baixar instalador**](https://github.com/fishman2004/Cascata/releases/latest/download/Instalar-Cascata.exe) · [Página do projeto](https://fishman2004.github.io/Cascata) · [English](#english)
 
 <img src="docs/img/etapa2-cascata.png" alt="Tela de produtos e metas com o gráfico da cascata" width="900">
 
@@ -78,7 +78,7 @@ Em **Extras → Digitação automática**, o Cascata digita no WinThor sozinho, 
 - **Simular** — mostra a sequência exata de ações dos dois primeiros pedidos sem tocar no mouse.
 - **Clientes recusados** — o passo *Se aparecer janela* detecta avisos do WinThor (ex.: "Atenção — duplicata vencida há mais de 45 dias"), fecha o aviso, limpa a tela e segue para o próximo cliente; no fim aparece a lista dos pulados para copiar.
 - **Vigia de telas** — se aparecer uma tela que trava o WinThor (ex.: *Bloqueios do Pedido de venda*, por limite de crédito) ou uma janela desconhecida ficar parada na frente, a digitação pausa e o alarme toca; a pessoa resolve e aperta **F5** para seguir para o próximo cliente (ou **Pause** para continuar de onde parou). Telas que só atrapalham, como a *317 – Emitir Pedido de Venda*, o Cascata fecha sozinho e segue.
-- **Janela na frente** — o passo *Focar janela* garante que a tela do pedido está na frente antes de digitar.
+- **Janela na frente** — o passo *Focar janela* garante que a tela do pedido está na frente antes de digitar; se ela nem abriu (o F10 falhou), o Cascata pausa e chama você em vez de digitar no lugar errado.
 - **Sons** — um bipe a cada pedido digitado e um alarme quando um pedido é pulado ou a digitação para; dá para deixar rodando sozinho.
 - **Outro PC** — *Exportar configuração* salva roteiros e pontos num arquivo `.json`; no outro PC é só *Importar* e recapturar os pontos se a resolução for diferente.
 
@@ -96,11 +96,11 @@ Uma pasta `Cascata AAAA-MM-DD HHhMM` com:
 
 ## Instalação
 
-1. Baixe o **`Instalar Cascata.exe`** em [Releases](https://github.com/fishman2004/Cascata/releases/latest).
+1. Baixe o **[`Instalar-Cascata.exe`](https://github.com/fishman2004/Cascata/releases/latest/download/Instalar-Cascata.exe)** (ou veja todas as versões em [Releases](https://github.com/fishman2004/Cascata/releases)).
 2. Instale — **não precisa de administrador** (vai para `%LOCALAPPDATA%\Programs\Cascata`).
 3. Abra pelo menu Iniciar. Para testar sem os relatórios do ERP, use o atalho **Cascata (demonstração)** ou o botão *Modo demonstração*.
 
-Prefere sem instalar? Baixe só o `Cascata.exe` e abra.
+Prefere sem instalar? Baixe só o [`Cascata.exe`](https://github.com/fishman2004/Cascata/releases/latest/download/Cascata.exe) e abra.
 Para desinstalar: *Configurações → Aplicativos* ou o atalho *Desinstalar Cascata* no menu Iniciar (ele pergunta se apaga as configurações salvas).
 
 ### As bases
@@ -165,7 +165,7 @@ cargo run --release -- --cli --demo     # roda o plano no terminal
 ```
 
 Instalador: `makensis -DVERSAO=1.0.0 installer/cascata.nsi`.
-Cada tag `v*` gera o instalador e o portátil automaticamente pelo GitHub Actions.
+Cada versão nova enviada para a `main` (o `version` do `Cargo.toml`) vira uma Release com o instalador e o portátil, compilados pelo GitHub Actions.
 
 ---
 
