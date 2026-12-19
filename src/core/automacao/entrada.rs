@@ -9,9 +9,13 @@ pub struct Simulado {
     pub registro: Vec<String>,
     /// Texto digitado que faz aparecer uma janela (para testar o "Se janela").
     bloqueios: Vec<(String, Janela)>,
-    /// Janela que vai aparecer no próximo Enter (como o WinThor ao carregar o cliente).
+    /// Cliente digitado que está bloqueado: no F10 aparece esta janela e o pedido não abre.
     pendente: Option<Janela>,
     janela: Option<Janela>,
+    /// Aviso comum que aparece junto com a tela do pedido (fecha com qualquer tecla).
+    aviso_pedido: Option<Janela>,
+    /// Títulos das janelas abertas.
+    abertas: Vec<String>,
 }
 
 impl Simulado {
@@ -23,13 +27,20 @@ impl Simulado {
             bloqueios: vec![],
             pendente: None,
             janela: None,
+            aviso_pedido: None,
+            abertas: vec!["316 - Digitar Pedido de Venda".into()],
         }
     }
-    /// Quando `texto` for digitado e confirmado com Enter, a janela `j` aparece
-    /// e fica na frente até a próxima tecla.
+    /// Quando `texto` (o cliente) for digitado, no F10 a janela `j` aparece no
+    /// lugar da tela do pedido e fica na frente até a próxima tecla.
     #[allow(dead_code)]
     pub fn bloquear(&mut self, texto: &str, j: Janela) {
         self.bloqueios.push((texto.to_string(), j));
+    }
+    /// Aviso comum que aparece junto com a tela do pedido em todo F10.
+    #[allow(dead_code)]
+    pub fn aviso_no_pedido(&mut self, j: Janela) {
+        self.aviso_pedido = Some(j);
     }
 }
 
@@ -54,8 +65,19 @@ impl Dispositivo for Simulado {
         self.registro.push(format!("tecla {}", nome_tecla(a)));
         if self.janela.take().is_some() {
             self.registro.push("janela fechada".into());
-        } else if a.tecla == 0x0D && !a.ctrl && !a.alt {
-            self.janela = self.pendente.take();
+        } else if a.tecla == 0x79 {
+            // F10: abre o pedido, ou mostra o aviso de bloqueio
+            match self.pendente.take() {
+                Some(j) => self.janela = Some(j),
+                None => {
+                    self.abertas
+                        .push("316 - Digitar Pedido de Venda - T E L E M A R K E T I N G".into());
+                    self.janela = self.aviso_pedido.clone();
+                }
+            }
+        } else if a.tecla == 0x78 {
+            // F9: fecha o pedido
+            self.abertas.retain(|t| !t.contains("T E L E"));
         }
     }
     fn janela_ativa(&self) -> Option<Janela> {
@@ -64,6 +86,10 @@ impl Dispositivo for Simulado {
     fn focar(&mut self, titulo: &str) -> Option<bool> {
         self.registro.push(format!("focar {titulo}"));
         Some(false)
+    }
+    fn existe_janela(&self, titulo: &str) -> bool {
+        let t = super::normalizar(titulo);
+        self.abertas.iter().any(|a| super::normalizar(a).contains(&t))
     }
 }
 
@@ -285,6 +311,13 @@ mod win {
 
         fn janela_ativa(&self) -> Option<Janela> {
             janela_em_foco()
+        }
+
+        fn existe_janela(&self, titulo: &str) -> bool {
+            let alvo = super::super::normalizar(titulo);
+            janelas_visiveis()
+                .iter()
+                .any(|(_, t, _)| super::super::normalizar(t).contains(&alvo))
         }
 
         fn focar(&mut self, titulo: &str) -> Option<bool> {

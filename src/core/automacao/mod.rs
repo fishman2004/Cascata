@@ -90,6 +90,10 @@ pub enum Acao {
         tecla: String,
         #[serde(default = "verdadeiro")]
         pular: bool,
+        /// Só vale se NÃO houver uma janela aberta com este título
+        /// (ex.: "TELEMARKETING" = a tela do pedido não abriu). Vazio = ignora.
+        #[serde(default)]
+        sem_janela: String,
     },
     /// Garante que a janela cujo título contém `titulo` está na frente
     /// (clica na barra de título dela se outra janela tiver passado por cima).
@@ -485,6 +489,10 @@ pub trait Dispositivo: Send {
     fn janela_ativa(&self) -> Option<Janela> {
         None
     }
+    /// Existe alguma janela aberta com esse título?
+    fn existe_janela(&self, _titulo: &str) -> bool {
+        false
+    }
     /// Traz para a frente a janela com esse título. None = não achou;
     /// Some(false) = já estava na frente; Some(true) = trouxe.
     fn focar(&mut self, _titulo: &str) -> Option<bool> {
@@ -636,13 +644,14 @@ impl Execucao<'_> {
                     espera_max,
                     tecla,
                     pular,
+                    sem_janela,
                 } => {
                     let limite = Instant::now() + Duration::from_secs_f32((espera_max * self.velocidade).max(0.0));
                     let mut achou = None;
                     loop {
                         self.checar(d)?;
                         if let Some(j) = d.janela_ativa() {
-                            if j.corresponde(titulo, texto) {
+                            if j.corresponde(titulo, texto) && (sem_janela.trim().is_empty() || !d.existe_janela(sem_janela)) {
                                 achou = Some(j);
                                 break;
                             }
@@ -816,16 +825,17 @@ fn colar(t: &str) -> Acao {
 
 /// Versão do roteiro padrão da 316 (sobe quando o padrão muda; o app
 /// atualiza o roteiro salvo e mantém os pontos já capturados).
-pub const VERSAO_316: u32 = 2;
+pub const VERSAO_316: u32 = 3;
 
 /// Título da janela do pedido na 316 (vem com as letras espaçadas).
 const JANELA_PEDIDO: &str = "TELEMARKETING";
 
 /// Rotina 316 — digitar pedido de bonificação (baseado na macro "Start_316").
 ///
-/// v2: limpa o campo antes de digitar o cliente, pula clientes que o WinThor
-/// recusa (aviso "Atenção", ex.: duplicata vencida há mais de 45 dias) e
-/// garante que a janela do pedido está na frente antes de digitar.
+/// v3: limpa o campo antes de digitar o cliente; depois do F10, se aparecer
+/// um aviso "Atenção" e a tela do pedido não abrir (ex.: duplicata vencida há
+/// mais de 45 dias), fecha o aviso, limpa a tela e pula o cliente; e garante
+/// que a janela do pedido está na frente antes de digitar.
 pub fn roteiro_316() -> Roteiro {
     let focar = |nota: &str| {
         pn(
@@ -848,20 +858,21 @@ pub fn roteiro_316() -> Roteiro {
         grupo: vec![
             pn(clicar("cliente"), 1.0, "campo do cliente"),
             p(digitar_limpo("{cliente}"), 1.0),
-            p(tecla("Enter"), 0.5),
+            p(tecla("Enter"), 2.0),
+            pn(clicar("telemarketing"), 3.0, "telemarketing"),
+            pn(tecla("F10"), 0.0, "inicia o pedido"),
             pn(
                 Acao::SeJanela {
                     titulo: "Atenção".into(),
                     texto: String::new(),
-                    espera_max: 2.0,
+                    espera_max: 7.0,
                     tecla: "Enter".into(),
                     pular: true,
+                    sem_janela: JANELA_PEDIDO.into(),
                 },
-                0.5,
-                "cliente bloqueado (ex.: duplicata 45 dias)",
+                0.0,
+                "cliente bloqueado (ex.: duplicata 45 dias): o pedido não abre",
             ),
-            pn(clicar("telemarketing"), 3.0, "telemarketing"),
-            p(tecla("F10"), 7.0),
             focar("a janela do pedido tem que estar na frente"),
             p(tecla("Alt+O"), 1.0),
             p(tecla("Enter"), 1.0),
@@ -1093,6 +1104,12 @@ mod tests {
             eventos: tx,
         };
         let mut d = entrada::Simulado::new(1920, 1080);
+        // todo pedido abre com um aviso "Atenção" comum (não pode pular por causa dele)
+        d.aviso_no_pedido(Janela {
+            titulo: "Atenção".into(),
+            textos: vec!["Cliente possui pedidos em aberto".into()],
+        });
+        // o 222 não abre o pedido: aparece o aviso da duplicata
         d.bloquear(
             "222",
             Janela {

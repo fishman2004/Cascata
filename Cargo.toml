@@ -1,6 +1,6 @@
 [package]
 name = "cascata"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 description = "Planejador de bonificações em cascata: filtra clientes, monta o plano de metas e divide entre digitadores."
 license = "MIT"

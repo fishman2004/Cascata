@@ -902,6 +902,7 @@ impl CascataApp {
                             espera_max: 3.0,
                             tecla: "Enter".into(),
                             pular: true,
+                            sem_janela: String::new(),
                         },
                                 "Colar" => Acao::Colar { texto: String::new() },
                                 "Tecla" => Acao::Tecla {
@@ -945,6 +946,7 @@ impl CascataApp {
                                 espera_max,
                                 tecla,
                                 pular,
+                                sem_janela,
                             } => {
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
@@ -974,6 +976,10 @@ impl CascataApp {
                                         ui.label(RichText::new("se aparecer, aperta").color(p.fraco));
                                         ui.add(egui::TextEdit::singleline(tecla).desired_width(60.0));
                                         ui.checkbox(pular, "e pula o pedido");
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("só se não estiver aberta a janela").color(p.fraco));
+                                        ui.add(egui::TextEdit::singleline(sem_janela).desired_width(130.0).hint_text("(opcional)"));
                                     });
                                     if let Some(j) = &janela_lida {
                                         if j.titulo == *titulo && !j.textos.is_empty() {
