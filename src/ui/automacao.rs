@@ -892,18 +892,20 @@ impl CascataApp {
                                     direito: false,
                                 },
                                 "Digitar" => Acao::Digitar {
-                            texto: String::new(),
-                            limpar: true,
-                        },
-                        "Focar janela" => Acao::Focar { titulo: "TELEMARKETING".into() },
-                        "Se janela" => Acao::SeJanela {
-                            titulo: "Atenção".into(),
-                            texto: String::new(),
-                            espera_max: 3.0,
-                            tecla: "Enter".into(),
-                            pular: true,
-                            sem_janela: String::new(),
-                        },
+                                    texto: String::new(),
+                                    limpar: true,
+                                },
+                                "Focar janela" => Acao::Focar {
+                                    titulo: "TELEMARKETING".into(),
+                                },
+                                "Se janela" => Acao::SeJanela {
+                                    titulo: "Atenção".into(),
+                                    texto: String::new(),
+                                    espera_max: 3.0,
+                                    tecla: "Enter".into(),
+                                    pular: true,
+                                    sem_janela: String::new(),
+                                },
                                 "Colar" => Acao::Colar { texto: String::new() },
                                 "Tecla" => Acao::Tecla {
                                     tecla: "Enter".into(),
@@ -940,61 +942,28 @@ impl CascataApp {
                                         .hint_text("{variavel} ou texto"),
                                 );
                             }
-                            Acao::SeJanela {
-                                titulo,
-                                texto,
-                                espera_max,
-                                tecla,
-                                pular,
-                                sem_janela,
-                            } => {
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("título contém").color(p.fraco));
-                                        ui.add(egui::TextEdit::singleline(titulo).desired_width(110.0));
-                                        ui.label(RichText::new("e o texto").color(p.fraco));
-                                        ui.add(egui::TextEdit::singleline(texto).desired_width(130.0).hint_text("(opcional)"));
-                                        match captura {
-                                            Some((cr, cb, ci, t0)) if cr == r && cb == b && ci == i => {
-                                                let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
-                                                ui.label(RichText::new(format!("deixe a janela na frente… {falta:.0}")).color(p.aviso));
-                                            }
-                                            _ => {
-                                                if ui
-                                                    .add_enabled(captura.is_none(), egui::Button::new("🔍 Capturar janela"))
-                                                    .on_hover_text("Deixe o aviso aberto no WinThor: em 5 s o Cascata lê o título e os textos dele")
-                                                    .clicked()
-                                                {
-                                                    pedir_captura = Some(i);
-                                                }
-                                            }
-                                        }
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("procurar por até").color(p.fraco));
-                                        ui.add(egui::DragValue::new(espera_max).range(0.2..=60.0).speed(0.1).fixed_decimals(1).suffix(" s"));
-                                        ui.label(RichText::new("se aparecer, aperta").color(p.fraco));
-                                        ui.add(egui::TextEdit::singleline(tecla).desired_width(60.0));
-                                        ui.checkbox(pular, "e pula o pedido");
-                                    });
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new("só se não estiver aberta a janela").color(p.fraco));
-                                        ui.add(egui::TextEdit::singleline(sem_janela).desired_width(130.0).hint_text("(opcional)"));
-                                    });
-                                    if let Some(j) = &janela_lida {
-                                        if j.titulo == *titulo && !j.textos.is_empty() {
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.label(RichText::new("textos lidos:").size(12.0).color(p.fraco));
-                                                for t in j.textos.iter().filter(|t| t.chars().count() > 3).take(6) {
-                                                    let curto: String = t.chars().take(48).collect();
-                                                    if ui.small_button(&curto).on_hover_text("usar como texto a procurar").clicked() {
-                                                        usar_texto = Some((i, curto));
-                                                    }
-                                                }
-                                            });
+                            Acao::SeJanela { titulo, texto, .. } => {
+                                ui.label(RichText::new("título contém").color(p.fraco));
+                                ui.add(egui::TextEdit::singleline(titulo).desired_width(110.0));
+                                ui.label(RichText::new("e o texto").color(p.fraco));
+                                ui.add(egui::TextEdit::singleline(texto).desired_width(130.0).hint_text("(opcional)"));
+                                match captura {
+                                    Some((cr, cb, ci, t0)) if cr == r && cb == b && ci == i => {
+                                        let falta = (SEGUNDOS_CAPTURA - (agora - t0)).max(0.0).ceil();
+                                        ui.label(RichText::new(format!("deixe a janela na frente… {falta:.0}")).color(p.aviso));
+                                    }
+                                    _ => {
+                                        if ui
+                                            .add_enabled(captura.is_none(), egui::Button::new("🔍 Capturar janela"))
+                                            .on_hover_text(
+                                                "Deixe o aviso aberto no WinThor: em 5 s o Cascata lê o título e os textos dele",
+                                            )
+                                            .clicked()
+                                        {
+                                            pedir_captura = Some(i);
                                         }
                                     }
-                                });
+                                }
                             }
                             Acao::Tecla { tecla, vezes } => {
                                 ui.add(egui::TextEdit::singleline(tecla).desired_width(110.0));
@@ -1046,6 +1015,61 @@ impl CascataApp {
                             }
                         });
                         ui.end_row();
+                        // O "Se janela" tem mais opções: cada linha vira uma fileira da grade
+                        // (assim a altura fica certa e nada fica por cima do passo seguinte).
+                        if let Acao::SeJanela {
+                            titulo,
+                            espera_max,
+                            tecla,
+                            pular,
+                            sem_janela,
+                            ..
+                        } = &mut ps.acao
+                        {
+                            ui.label("");
+                            ui.label("");
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("procurar por até").color(p.fraco));
+                                ui.add(
+                                    egui::DragValue::new(espera_max)
+                                        .range(0.2..=60.0)
+                                        .speed(0.1)
+                                        .fixed_decimals(1)
+                                        .suffix(" s"),
+                                );
+                                ui.label(RichText::new("se aparecer, aperta").color(p.fraco));
+                                ui.add(egui::TextEdit::singleline(tecla).desired_width(60.0));
+                                ui.checkbox(pular, "e pula o pedido");
+                            });
+                            ui.end_row();
+                            ui.label("");
+                            ui.label("");
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("só se não estiver aberta a janela").color(p.fraco));
+                                ui.add(
+                                    egui::TextEdit::singleline(sem_janela)
+                                        .desired_width(130.0)
+                                        .hint_text("(opcional)"),
+                                );
+                            });
+                            ui.end_row();
+                            if let Some(j) = &janela_lida {
+                                if j.titulo == *titulo && !j.textos.is_empty() {
+                                    ui.label("");
+                                    ui.label("");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new("textos lidos:").size(12.0).color(p.fraco));
+                                        for t in j.textos.iter().filter(|t| t.chars().count() > 3).take(6) {
+                                            let curto: String = t.chars().take(48).collect();
+                                            if ui.small_button(&curto).on_hover_text("usar como texto a procurar").clicked() {
+                                                usar_texto = Some((i, curto));
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                            }
+                        }
                     }
                 }
             });
